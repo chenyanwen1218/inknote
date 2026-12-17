@@ -1,0 +1,60 @@
+# 自动部署到 GitHub Pages：推送到 main 分支，或者在 Actions 页面手动点 “Run workflow” 时运行。
+# 第一次使用前，在仓库 Settings → Pages → Build and deployment 的 Source 里选 “GitHub Actions”。
+name: 部署到 GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      # 读取 Pages 的网址信息：origin 例如 https://name.github.io，base_path 例如 /inknote
+      - name: 读取 Pages 设置
+        id: pages
+        uses: actions/configure-pages@v5
+
+      # 构建网站。BASE_PATH 让网站知道自己放在 /inknote/ 这样的子路径下
+      - name: 构建网站
+        run: npm run build
+        env:
+          BASE_PATH: ${{ steps.pages.outputs.base_path }}
+
+      - name: 上传网站文件
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: 发布
+        id: deployment
+        uses: actions/deploy-pages@v4
