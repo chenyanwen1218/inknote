@@ -1,0 +1,89 @@
+/*
+ * 本机存储的数据格式和接口。两边共用这个文件：
+ * - store/db.ts 实现它（IndexedDB）
+ * - sync/backup.ts 拿它导出、导入（备份到 GitHub 的私有仓库、在新设备上恢复）
+ *
+ * 只在浏览器里用。不要在这里碰 IndexedDB 或 window。
+ */
+import type { InkDoc, PageSizeKind, Paper, PaperKind } from '@/ink/types'
+
+/** 一本笔记本 */
+export interface Notebook {
+  /** 本机用的编号，随机生成 */
+  id: string
+  /** 备份时文件用的名字，[a-z0-9-]，例如 20261217-js-notes；同一本备份以后不改 */
+  slug: string
+  title: string
+  description?: string
+  cover: {
+    color: string
+    style: 'plain' | 'dots' | 'stripes' | 'gingham' | 'sakura'
+  }
+  /** 新加的页用这种纸 */
+  paper: { kind: PaperKind; color: string }
+  /** 新加的页的大小 */
+  size: PageSizeKind
+  /** 建的时间、最后改的时间（毫秒） */
+  created: number
+  updated: number
+  /** 页的顺序：页的 id，新的页加在最后 */
+  pageOrder: string[]
+  /** 示例：用来看看样子的，可以删 */
+  example?: boolean
+}
+
+/** 一页手写 */
+export interface PageRecord {
+  id: string
+  notebookId: string
+  doc: InkDoc
+  updated: number
+}
+
+/** 一页里插的图片（不是背景图，背景图在 ink/pdf/backgrounds.ts 里，单独存） */
+export interface StoredImage {
+  /** /ink/images/<名字>.<扩展名> */
+  src: string
+  blob: Blob
+  width: number
+  height: number
+  ext: string
+  updated: number
+}
+
+/** 备份用的整份数据 */
+export interface StoreSnapshot {
+  notebooks: Notebook[]
+  pages: PageRecord[]
+  images: StoredImage[]
+  /** 背景图（导入的 PDF 页面）：备份到私有仓库里，换设备才能恢复 */
+  backgrounds: { src: string; blob: Blob; width: number; height: number; ext: string }[]
+}
+
+export interface StoreApi {
+  /* 笔记本 */
+  listNotebooks(): Promise<Notebook[]>
+  getNotebook(id: string): Promise<Notebook | null>
+  createNotebook(input: Partial<Omit<Notebook, 'id' | 'created' | 'updated'>> & { title: string }): Promise<Notebook>
+  updateNotebook(id: string, patch: Partial<Omit<Notebook, 'id'>>): Promise<Notebook>
+  deleteNotebook(id: string): Promise<void>
+
+  /* 页 */
+  listPages(notebookId: string): Promise<PageRecord[]>
+  getPage(id: string): Promise<PageRecord | null>
+  /** 存一页（新建或覆盖）；笔记本的 updated 跟着变 */
+  savePage(page: PageRecord): Promise<void>
+  deletePage(id: string): Promise<void>
+  reorderPages(notebookId: string, ids: string[]): Promise<void>
+
+  /* 图片 */
+  putImage(src: string, blob: Blob, meta: { width: number; height: number; ext: string }): Promise<void>
+  getImage(src: string): Promise<Blob | null>
+  /** 删掉没有别的页在用的图片（保守：不确定就不删） */
+  cleanupImages(): Promise<void>
+
+  /* 备份、恢复 */
+  snapshot(): Promise<StoreSnapshot>
+  /** 用备份里的内容换掉本机现在的内容（先清空再写） */
+  restore(data: StoreSnapshot): Promise<void>
+}
