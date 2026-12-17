@@ -1,0 +1,29 @@
+{
+  "name": "inknote",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "画板笔记：在 iPad 上用 Apple Pencil 手写，能导入、导出 PDF 的独立笔记应用",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test \"scripts/tests/*.test.ts\""
+  },
+  "dependencies": {
+    "perfect-freehand": "1.2.3",
+    "pdfjs-dist": "4.10.38",
+    "lucide-vue-next": "^1.0.0",
+    "@fontsource/long-cang": "5.3.1",
+    "@fontsource/ma-shan-zheng": "5.3.2",
+    "@fontsource/zhi-mang-xing": "5.3.1",
+    "@fontsource/zcool-kuaile": "5.3.1",
+    "lxgw-wenkai-screen-webfont": "^1.7.0",
+    "vue": "3.5.46"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "5.2.4",
+    "typescript": "^5.6.3",
+    "vite": "5.4.21"
+  }
+}

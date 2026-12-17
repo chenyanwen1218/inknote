@@ -1,0 +1,152 @@
+/*
+ * 主题：和博客同一套樱花粉的颜色，深浅两种。
+ * 变量名沿用 --blog-*（从博客里搬过来的界面组件直接用这些名字），以后想换名字一起改。
+ */
+:root {
+  --blog-accent: #a43163;
+  --blog-accent-hover: #8b1d4f;
+  --blog-accent-soft: color-mix(in srgb, var(--blog-accent) 12%, transparent);
+  --blog-accent-softer: color-mix(in srgb, var(--blog-accent) 7%, transparent);
+  --blog-on-accent: #fffcfd;
+
+  --blog-bg: #fff5f8;
+  --blog-card: #fffcfd;
+  --blog-card-alt: #fbeff3;
+  --blog-text: #402334;
+  --blog-text-2: #674759;
+  --blog-text-3: #7f6272;
+  --blog-border: rgba(64, 35, 52, 0.1);
+  --blog-border-strong: rgba(64, 35, 52, 0.18);
+
+  --blog-shadow-color: rgba(150, 60, 100, 0.08);
+  --blog-shadow: 0 2px 10px rgba(150, 60, 100, 0.07), 0 8px 24px rgba(150, 60, 100, 0.06);
+  --blog-shadow-hover: 0 6px 16px rgba(150, 60, 100, 0.12), 0 16px 40px rgba(150, 60, 100, 0.12);
+  --blog-border-glow: color-mix(in srgb, var(--blog-accent) 40%, transparent);
+
+  --blog-radius: 16px;
+  --blog-radius-sm: 10px;
+  --blog-nav-h: 60px;
+  --blog-max-w: 1200px;
+  --blog-gap: 20px;
+
+  --blog-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+    'Noto Sans SC', 'Source Han Sans SC', 'Helvetica Neue', Arial, sans-serif;
+  --blog-font-display: 'LXGW WenKai Screen', 'Kaiti SC', 'STKaiti', 'KaiTi', 'KaiTi_GB2312', var(--blog-font);
+  --blog-font-mono: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', 'Cascadia Code', Menlo, Consolas,
+    'Liberation Mono', monospace;
+
+  --blog-ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* 深色：跟系统，或者点顶栏的按钮切换（html.dark） */
+html.dark {
+  --blog-accent: #ee90b1;
+  --blog-accent-hover: color-mix(in oklab, #ee90b1 70%, #fff4f8);
+  --blog-on-accent: #2b1622;
+
+  --blog-bg: #1a0e14;
+  --blog-card: #2b1622;
+  --blog-card-alt: #351e2b;
+  --blog-text: #f3e8ec;
+  --blog-text-2: #d2bec6;
+  --blog-text-3: #ae97a1;
+  --blog-border: rgba(255, 220, 235, 0.08);
+  --blog-border-strong: rgba(255, 220, 235, 0.15);
+
+  --blog-shadow-color: rgba(10, 2, 6, 0.32);
+  --blog-shadow: 0 2px 10px rgba(10, 2, 6, 0.34), 0 8px 24px rgba(10, 2, 6, 0.28);
+  --blog-shadow-hover: 0 6px 16px rgba(10, 2, 6, 0.44), 0 16px 40px rgba(10, 2, 6, 0.38);
+}
+
+/* ---------- 基础 ---------- */
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  overflow-x: clip;
+}
+body {
+  background: var(--blog-bg);
+  color: var(--blog-text);
+  font-family: var(--blog-font);
+  line-height: 1.6;
+  -webkit-text-size-adjust: 100%;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+img {
+  max-width: 100%;
+}
+:focus-visible {
+  outline: 2px solid var(--blog-accent);
+  outline-offset: 2px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------- 卡片、按钮（从博客里搬过来的类） ---------- */
+.blog-card {
+  background: var(--blog-card);
+  border: 1px solid var(--blog-border);
+  border-radius: var(--blog-radius);
+  box-shadow: var(--blog-shadow);
+}
+.blog-card.is-hoverable:hover {
+  box-shadow: var(--blog-shadow-hover);
+}
+.blog-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 999px;
+  background: var(--blog-accent);
+  color: var(--blog-on-accent);
+  font-size: 14px;
+  font-weight: 600;
+  transition: background-color 0.2s, color 0.2s, border-color 0.2s;
+}
+.blog-btn:hover {
+  background: var(--blog-accent-hover);
+}
+.blog-btn.is-ghost {
+  background: transparent;
+  color: var(--blog-accent);
+  border: 1px solid var(--blog-border-strong);
+}
+.blog-btn.is-ghost:hover {
+  border-color: var(--blog-border-glow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}

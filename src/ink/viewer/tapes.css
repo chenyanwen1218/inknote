@@ -1,0 +1,44 @@
+/*
+ * 手写页里的胶带（InkViewer 和全屏的 InkZoom 共用）。
+ * SVG 是在浏览器里放进页面的，组件的 scoped 样式管不到它里面的元素，所以写成全局的，都挂在 .ink-svg 下面。
+ * 盖着：和导出的图一样；揭开：几乎透明，留一圈淡淡的虚线，看得出原来贴在哪；键盘选中：主题色的实线框。
+ */
+.ink-svg .ink-tape {
+  cursor: pointer;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.ink-svg .ink-tape__ring {
+  opacity: 0;
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+}
+.ink-svg .ink-tape.is-revealed .ink-tape__paint {
+  opacity: 0.1;
+}
+.ink-svg .ink-tape.is-revealed .ink-tape__ring {
+  opacity: 0.7;
+}
+.ink-svg .ink-tape:focus-visible .ink-tape__ring {
+  opacity: 1;
+  stroke: var(--blog-accent, #a43163);
+  stroke-width: 3;
+  stroke-dasharray: none;
+}
+@media (hover: hover) {
+  .ink-svg .ink-tape:not(.is-revealed):hover .ink-tape__paint {
+    opacity: 0.86;
+  }
+  .ink-svg .ink-tape.is-revealed:hover .ink-tape__paint {
+    opacity: 0.2;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ink-svg .ink-tape__paint,
+  .ink-svg .ink-tape__ring {
+    transition: opacity 0.2s ease;
+  }
+}
