@@ -39,6 +39,12 @@ const DROP = new Set([
 
 /** 属性值里引用别的东西（url(...)）或者脚本 */
 const UNSAFE_VALUE = /url\(|javascript:|vbscript:/i
+/**
+ * <image> 上除了网站自己的 /ink/images/…，还认这种直接写在 SVG 里的图片：data:image/webp;base64,…（也认 jpeg、png、gif）。
+ * 单独的本机笔记（inknote）里，页插的图片存在浏览器的 IndexedDB 里，没有网站上的地址，
+ * 那边生成 SVG 时把图片写成 base64 放进去。只能是图片的 base64，放不进脚本。
+ */
+const INLINE_IMAGE = /^data:image\/(?:webp|jpe?g|png|gif);base64,[A-Za-z0-9+/]+={0,2}$/
 
 export interface InkSvg {
   /** 检查过的 <svg>，已经属于当前网页（document.importNode 过），不在页面上；用 instanceOf() 复制一份再放进去 */
@@ -76,6 +82,9 @@ function cleanAttributes(el: Element, withBase: (path: string) => string, images
         const url = withBase(value)
         el.setAttribute('href', url)
         images.push(url)
+      } else if (el.localName === 'image' && INLINE_IMAGE.test(value)) {
+        el.setAttribute('href', value)
+        images.push(value)
       }
       continue
     }

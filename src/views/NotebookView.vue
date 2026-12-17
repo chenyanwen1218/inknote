@@ -1,0 +1,563 @@
+<script setup lang="ts">
+/*
+ * 一本笔记本（#/n/<网址名>）：名字、介绍，下面一页接一页往下排（InkViewer 看，胶带点一下揭开），
+ * 旁边（手机和平板上是上面）是页面目录，点缩略图跳到那一页。
+ * 每一页有「写这一页」「往前挪 / 往后挪」「删掉这一页」；上面有「加一页」「导入 PDF」「导出 PDF」「改信息」「删除笔记本」。
+ * 数据都存在本机（store/db.ts），写完自动存，没有「发布」这一步。
+ */
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import NotebookPen from 'lucide-vue-next/dist/esm/icons/notebook-pen.js'
+import ArrowLeft from 'lucide-vue-next/dist/esm/icons/arrow-left.js'
+import FilePlus from 'lucide-vue-next/dist/esm/icons/file-plus.js'
+import FileUp from 'lucide-vue-next/dist/esm/icons/file-up.js'
+import FileDown from 'lucide-vue-next/dist/esm/icons/file-down.js'
+import Settings2 from 'lucide-vue-next/dist/esm/icons/settings-2.js'
+import Trash2 from 'lucide-vue-next/dist/esm/icons/trash-2.js'
+import PenLine from 'lucide-vue-next/dist/esm/icons/pen-line.js'
+import LoaderCircle from 'lucide-vue-next/dist/esm/icons/loader-circle.js'
+import CardHead from '@/components/ui/CardHead.vue'
+import { showToast } from '@/components/ui/toast'
+import NotebookPageCard from '@/components/notebooks/NotebookPageCard.vue'
+import PageThumb from '@/components/notebooks/PageThumb.vue'
+import NotebookFormDialog from '@/components/notebooks/NotebookFormDialog.vue'
+import DeleteNotebookDialog from '@/components/notebooks/DeleteNotebookDialog.vue'
+import { forgetThumb } from '@/components/notebooks/thumbs'
+import { newPageDoc, showDate } from '@/lib/notebook'
+import { randomInkId } from '@/ink/core/doc'
+import { checkBackgrounds, errorText, notebooks, notebooksReady, pages, pagesReady, refreshNotebooks, refreshPages, watchStore } from '@/store/state'
+import { store } from '@/store/db'
+import { go, route } from '@/router'
+import type { Notebook, PageRecord } from '@/store/types'
+import '@/styles/ui.css'
+
+// 画板很大，点「写这一页」时才下载；导入、导出 PDF 也只在点按钮时才下载
+const InkHost = defineAsyncComponent(() => import('@/host/InkHost.vue'))
+const ImportPdfDialog = defineAsyncComponent(() => import('@/components/notebooks/ImportPdfDialog.vue'))
+const ExportPdfDialog = defineAsyncComponent(() => import('@/components/notebooks/ExportPdfDialog.vue'))
+
+const slug = computed(() => (route.value.name === 'notebook' ? route.value.slug : ''))
+const notebook = computed<Notebook | null>(() => notebooks.value.find((n) => n.slug === slug.value) ?? null)
+const list = computed(() => pages.value)
+const numbers = computed(() => Object.fromEntries(list.value.map((p, i) => [p.id, i + 1])))
+const created = computed(() => showDate(notebook.value?.created ?? 0))
+const updated = computed(() => showDate(notebook.value?.updated ?? 0))
+const ready = computed(() => notebooksReady.value && (notebook.value === null || pagesReady.value))
+
+/* ---------- 读数据 ---------- */
+
+/** 存储有变化（存了一页、备份恢复）：等一小会儿再重新读，一次导入很多页时不至于读很多遍 */
+let refreshTimer: ReturnType<typeof setTimeout> | undefined
+function scheduleRefresh() {
+  clearTimeout(refreshTimer)
+  refreshTimer = setTimeout(() => {
+    void reload()
+  }, 120)
+}
+
+async function reload() {
+  const nb = notebook.value
+  if (!nb) return
+  await refreshPages(nb.id)
+  await checkBackgrounds(list.value.map((p) => p.doc.paper.image ?? ''))
+}
+
+const stop = watchStore(() => scheduleRefresh())
+
+onMounted(async () => {
+  try {
+    if (!notebooksReady.value) await refreshNotebooks()
+    await reload()
+  } catch (e) {
+    showToast(errorText(e), true)
+  }
+})
+onBeforeUnmount(() => {
+  stop()
+  clearTimeout(refreshTimer)
+})
+watch(slug, async () => {
+  await reload()
+})
+
+/* ---------- 加一页 ---------- */
+
+const adding = ref(false)
+const editor = ref<{ gotoPage: (id: string) => Promise<void> } | null>(null)
+/** 开着画板时在写的那一页；没开是 '' */
+const writing = ref('')
+
+/**
+ * 加一页。afterId：排在哪一页后面（不写就排在最后）。
+ * write：加好以后马上打开画板写它
+ */
+async function addPage(afterId = '', write = true) {
+  const nb = notebook.value
+  if (!nb || adding.value) return
+  adding.value = true
+  try {
+    const page: PageRecord = { id: randomInkId(), notebookId: nb.id, doc: newPageDoc(nb), updated: Date.now() }
+    await store.savePage(page)
+    if (afterId) {
+      const ids = list.value.map((p) => p.id)
+      const at = ids.indexOf(afterId)
+      if (at >= 0) {
+        ids.splice(at + 1, 0, page.id)
+        await store.reorderPages(nb.id, ids)
+      }
+    }
+    await reload()
+    await nextTick()
+    if (write) {
+      if (writing.value) await editor.value?.gotoPage(page.id)
+      else openEditor(page.id)
+    } else {
+      scrollToPage(list.value.length)
+    }
+  } catch (e) {
+    showToast(errorText(e), true)
+  } finally {
+    adding.value = false
+  }
+}
+
+/* ---------- 一页的工具 ---------- */
+
+async function move(page: PageRecord, dir: -1 | 1) {
+  const nb = notebook.value
+  if (!nb) return
+  const ids = list.value.map((p) => p.id)
+  const at = ids.indexOf(page.id)
+  const to = at + dir
+  if (at < 0 || to < 0 || to >= ids.length) return
+  ;[ids[at], ids[to]] = [ids[to], ids[at]]
+  try {
+    await store.reorderPages(nb.id, ids)
+    await reload()
+    await nextTick()
+    scrollToPage(to + 1)
+  } catch (e) {
+    showToast(errorText(e), true)
+  }
+}
+
+async function removePage(page: PageRecord) {
+  try {
+    await store.deletePage(page.id)
+    forgetThumb(page.id)
+    await reload()
+    showToast('这一页删掉了。')
+  } catch (e) {
+    showToast(errorText(e), true)
+  }
+}
+
+/* ---------- 写这一页 ---------- */
+
+function openEditor(pageId: string) {
+  writing.value = pageId
+}
+
+async function onEditorClose(pageId: string) {
+  writing.value = ''
+  await reload()
+  await nextTick()
+  const n = numbers.value[pageId]
+  if (n) scrollToPage(n)
+}
+
+/* ---------- 页上能点的区域 ---------- */
+
+function onLink(link: { page?: string; url?: string }) {
+  if (link.page) {
+    const n = numbers.value[link.page]
+    if (n) scrollToPage(n)
+    else showToast('这个页签指的那一页已经不在这本里了。')
+    return
+  }
+  if (link.url && /^https?:\/\//i.test(link.url)) window.open(link.url, '_blank', 'noopener,noreferrer')
+}
+
+/* ---------- 页面目录 ---------- */
+
+const current = ref(1)
+const rail = ref<HTMLElement | null>(null)
+const pageList = ref<HTMLElement | null>(null)
+let observer: IntersectionObserver | null = null
+
+function scrollToPage(n: number) {
+  const el = document.getElementById(`page-${n}`)
+  if (!el) return
+  el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' })
+  current.value = n
+  // 读屏软件和键盘：焦点移到那一页上
+  el.focus({ preventScroll: true })
+}
+
+/** 目录里正在看的那一页滚到看得见的地方（只滚目录本身，不动整个页面） */
+function revealThumb(n: number) {
+  const box = rail.value
+  const item = box?.querySelector<HTMLElement>(`[data-n="${n}"]`)
+  if (!box || !item) return
+  const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+  if (box.scrollWidth > box.clientWidth + 1) {
+    const left = item.offsetLeft - (box.clientWidth - item.offsetWidth) / 2
+    box.scrollTo({ left, behavior })
+  } else if (box.scrollHeight > box.clientHeight + 1) {
+    const top = item.offsetTop - (box.clientHeight - item.offsetHeight) / 2
+    box.scrollTo({ top, behavior })
+  }
+}
+
+function observe() {
+  observer?.disconnect()
+  if (typeof IntersectionObserver === 'undefined' || !pageList.value) return
+  observer = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue
+        const n = Number((e.target as HTMLElement).dataset.n)
+        if (n && n !== current.value) current.value = n
+      }
+    },
+    // 屏幕中间那条线经过哪一页，哪一页就是正在看的
+    { rootMargin: '-45% 0px -54% 0px' }
+  )
+  pageList.value.querySelectorAll<HTMLElement>('.nb-page').forEach((el) => observer!.observe(el))
+}
+
+watch(current, revealThumb)
+watch(
+  () => list.value.map((p) => p.id).join(','),
+  async () => {
+    await nextTick()
+    observe()
+  }
+)
+watch(pageList, () => observe())
+
+/* ---------- 笔记本的弹窗 ---------- */
+
+const editing = ref(false)
+const deleting = ref(false)
+const importing = ref(false)
+const restoring = ref(false)
+const exporting = ref(false)
+
+function onDeleted() {
+  go({ name: 'shelf' })
+}
+
+async function afterImport(pageId: string) {
+  await reload()
+  await nextTick()
+  const n = numbers.value[pageId]
+  if (n) scrollToPage(n)
+}
+</script>
+
+<template>
+  <section class="blog-card nb-view">
+    <template v-if="notebook">
+      <CardHead :icon="NotebookPen" :title="notebook.title" :meta="`${list.length} 页`">
+        <template #end>
+          <a class="nb-back" href="#/">
+            <ArrowLeft :size="16" aria-hidden="true" />
+            <span>书架</span>
+          </a>
+        </template>
+      </CardHead>
+
+      <p v-if="notebook.description" class="nb-view__desc">{{ notebook.description }}</p>
+      <p v-if="created || updated" class="nb-view__meta">
+        <span v-if="created">创建于 {{ created }}</span>
+        <span v-if="updated">更新于 {{ updated }}</span>
+        <span v-if="notebook.example" class="nb-view__badge">示例</span>
+      </p>
+      <p v-if="notebook.example" class="nb-view__example">
+        这是一本示例笔记本：第 1 页有一条胶带，点一下就能揭开。不需要的话，点右边的「删除笔记本」删掉它。
+      </p>
+
+      <div class="ui-bar nb-bar">
+        <button type="button" class="blog-btn ui-btn" :disabled="adding" @click="addPage('')">
+          <component :is="adding ? LoaderCircle : FilePlus" :class="{ 'ui-spin': adding }" :size="16" aria-hidden="true" />
+          <span>加一页</span>
+        </button>
+        <button type="button" class="blog-btn is-ghost ui-btn" @click="importing = true">
+          <FileUp :size="16" aria-hidden="true" />
+          <span>导入 PDF</span>
+        </button>
+        <button type="button" class="blog-btn is-ghost ui-btn" :disabled="!list.length" @click="exporting = true">
+          <FileDown :size="16" aria-hidden="true" />
+          <span>导出 PDF</span>
+        </button>
+        <button type="button" class="blog-btn is-ghost ui-btn" @click="editing = true">
+          <Settings2 :size="16" aria-hidden="true" />
+          <span>改信息</span>
+        </button>
+        <button type="button" class="blog-btn is-ghost ui-btn ui-btn--danger" @click="deleting = true">
+          <Trash2 :size="16" aria-hidden="true" />
+          <span>删除笔记本</span>
+        </button>
+        <p class="ui-bar__hint">写的东西存在这台设备上，自动保存。</p>
+      </div>
+
+      <div v-if="list.length" class="nb-body" :class="{ 'has-rail': list.length > 1 }">
+        <nav v-if="list.length > 1" ref="rail" class="nb-rail" aria-label="页面目录">
+          <ol class="nb-rail__list">
+            <li v-for="(p, i) in list" :key="p.id" :data-n="i + 1">
+              <button type="button" class="nb-thumb" :class="{ 'is-current': current === i + 1 }" :aria-current="current === i + 1 ? 'true' : undefined" @click="scrollToPage(i + 1)">
+                <span class="nb-thumb__img" :style="{ aspectRatio: `${p.doc.width} / ${p.doc.height}` }">
+                  <PageThumb :page="p" />
+                </span>
+                <span class="nb-thumb__n" aria-hidden="true">{{ i + 1 }}</span>
+                <span class="sr-only">跳到第 {{ i + 1 }} 页</span>
+              </button>
+            </li>
+          </ol>
+        </nav>
+
+        <ol ref="pageList" class="nb-pages">
+          <NotebookPageCard
+            v-for="(p, i) in list"
+            :key="p.id"
+            :page="p"
+            :n="i + 1"
+            :total="list.length"
+            :notebook-title="notebook.title"
+            :numbers="numbers"
+            @write="openEditor(p.id)"
+            @move="(dir) => move(p, dir)"
+            @remove="removePage(p)"
+            @link="onLink"
+            @restore-background="restoring = true"
+          />
+        </ol>
+      </div>
+
+      <p v-else-if="ready" class="nb-view__empty">
+        <PenLine :size="26" aria-hidden="true" />
+        <span>这本还是空的，点上面的「加一页」开始写吧。</span>
+      </p>
+      <p v-else class="nb-view__empty" role="status">
+        <LoaderCircle class="ui-spin" :size="22" aria-hidden="true" />
+        <span>正在打开…</span>
+      </p>
+
+      <NotebookFormDialog v-if="editing" :notebook="notebook" @close="editing = false" @saved="() => showToast('改好了。')" />
+      <DeleteNotebookDialog v-if="deleting" :notebook="notebook" @close="deleting = false" @deleted="onDeleted" />
+      <ImportPdfDialog v-if="importing" :notebook="notebook" :pages="list" @imported="afterImport" @close="importing = false" />
+      <ImportPdfDialog v-if="restoring" restore :notebook="notebook" :pages="list" @close="restoring = false" />
+      <ExportPdfDialog v-if="exporting" :notebook="notebook" :pages="list" @close="exporting = false" />
+
+      <InkHost v-if="writing" ref="editor" :notebook="notebook" :pages="list" :start-page-id="writing" @close="onEditorClose" @add-page="addPage($event)" />
+    </template>
+
+    <div v-else-if="ready" class="nb-view__empty">
+      <Trash2 :size="26" aria-hidden="true" />
+      <span>找不到这本笔记本，可能已经删掉了。</span>
+      <a class="blog-btn is-ghost ui-btn" href="#/">
+        <ArrowLeft :size="16" aria-hidden="true" />
+        <span>回到书架</span>
+      </a>
+    </div>
+
+    <p v-else class="nb-view__empty" role="status">
+      <LoaderCircle class="ui-spin" :size="22" aria-hidden="true" />
+      <span>正在打开…</span>
+    </p>
+  </section>
+</template>
+
+<style scoped>
+.nb-view {
+  padding: 24px 28px 32px;
+}
+.nb-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 14px;
+  color: var(--blog-text-3);
+}
+.nb-back:hover {
+  background: var(--blog-accent-softer);
+  color: var(--blog-accent);
+}
+.nb-view__desc {
+  margin: 6px 0 4px;
+  font-size: 15px;
+  line-height: 1.75;
+  color: var(--blog-text-2);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.nb-view__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: var(--blog-text-3);
+}
+.nb-view__badge {
+  padding: 1px 9px;
+  border-radius: 999px;
+  background: var(--blog-accent-soft);
+  color: var(--blog-accent);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.nb-view__example {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--blog-accent-softer);
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--blog-text-2);
+}
+.nb-bar {
+  margin-bottom: 18px;
+}
+
+/* ---------- 目录 + 页 ---------- */
+.nb-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.nb-rail {
+  /* 手机和平板上：一行缩略图，左右滑 */
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  margin: 0 -6px;
+  padding: 4px 6px 8px;
+}
+.nb-rail__list {
+  display: flex;
+  gap: 12px;
+  width: max-content;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nb-thumb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 44px;
+  padding: 4px;
+  border-radius: 10px;
+  color: var(--blog-text-3);
+  transition: background 0.2s, color 0.2s;
+}
+.nb-thumb__img {
+  display: block;
+  width: auto;
+  height: 96px;
+  overflow: hidden;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px var(--blog-border), 0 2px 6px var(--blog-shadow-color);
+  transition: box-shadow 0.2s;
+}
+.nb-thumb__n {
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+.nb-thumb:hover {
+  color: var(--blog-accent);
+}
+.nb-thumb.is-current {
+  color: var(--blog-accent);
+  background: var(--blog-accent-softer);
+}
+.nb-thumb.is-current .nb-thumb__img {
+  box-shadow: 0 0 0 2px var(--blog-accent), 0 2px 8px var(--blog-shadow-color);
+}
+.nb-thumb:focus-visible {
+  outline: 2px solid var(--blog-accent);
+  outline-offset: 2px;
+}
+
+.nb-pages {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nb-view__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 36px 12px 24px;
+  text-align: center;
+  font-size: 15px;
+  color: var(--blog-text-3);
+}
+.nb-view__empty > svg {
+  color: var(--blog-accent);
+}
+
+/* 宽屏电脑：目录放在左边，跟着滚动 */
+@media (min-width: 1024px) {
+  .nb-body.has-rail {
+    grid-template-columns: 112px minmax(0, 1fr);
+    gap: 28px;
+    align-items: start;
+  }
+  .nb-rail {
+    position: sticky;
+    top: calc(var(--blog-nav-h) + 16px);
+    max-height: calc(100vh - var(--blog-nav-h) - 32px);
+    margin: 0;
+    padding: 4px 6px 4px 2px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+  .nb-rail__list {
+    flex-direction: column;
+    width: auto;
+  }
+  .nb-thumb__img {
+    width: 88px;
+    height: auto;
+  }
+}
+
+@media (max-width: 640px) {
+  .nb-view {
+    padding: 18px 12px 24px;
+  }
+  .nb-view__desc,
+  .nb-view__meta,
+  .nb-view__example {
+    padding-inline: 4px;
+  }
+  .nb-thumb__img {
+    height: 80px;
+  }
+  .nb-pages {
+    gap: 22px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nb-thumb,
+  .nb-thumb__img {
+    transition: none;
+  }
+}
+</style>

@@ -8,6 +8,10 @@
   --blog-accent-soft: color-mix(in srgb, var(--blog-accent) 12%, transparent);
   --blog-accent-softer: color-mix(in srgb, var(--blog-accent) 7%, transparent);
   --blog-on-accent: #fffcfd;
+  /* 删东西、存不下时的红色（界面里共用的样式在 styles/ui.css） */
+  --ui-danger: #b3263e;
+  --ui-z-dialog: 1200;
+  --ui-z-toast: 1300;
 
   --blog-bg: #fff5f8;
   --blog-card: #fffcfd;
