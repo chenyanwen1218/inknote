@@ -6,6 +6,7 @@
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { route } from './router'
 import ShelfView from './views/ShelfView.vue'
+import SyncStatus from './components/sync/SyncStatus.vue'
 
 // 画板很大，打开写东西的时候才下载
 const InkHost = defineAsyncComponent(() => import('./host/InkHost.vue'))
@@ -38,7 +39,7 @@ const page = computed(() => route.value.name)
   <div class="app">
     <header class="app__bar">
       <a class="app__brand" href="#/">画板笔记</a>
-      <span class="app__sync" title="备份到 GitHub 的状态">还没备份</span>
+      <SyncStatus />
       <button type="button" class="app__icon" :aria-label="theme === 'dark' ? '换成浅色' : '换成深色'" @click="toggleTheme">
         <span aria-hidden="true">{{ theme === 'dark' ? '☀' : '☾' }}</span>
       </button>
@@ -77,10 +78,8 @@ const page = computed(() => route.value.name)
   font-size: 20px;
   letter-spacing: 0.04em;
 }
-.app__sync {
+.app__bar :deep(.sync-status) {
   margin-left: auto;
-  font-size: 13px;
-  color: var(--blog-text-3);
 }
 .app__icon {
   display: grid;
