@@ -2,6 +2,8 @@
 /*
  * 一本笔记本（#/n/<网址名>）：名字、介绍，下面一页接一页往下排（InkViewer 看，胶带点一下揭开），
  * 旁边（手机和平板上是上面）是页面目录，点缩略图跳到那一页。
+ * 多了以后顶上有个搜索框：按页码（12、第12页）、日期（2026-12、12-07、今天、昨天）、
+ * 文字框里打的字找一页（手写笔迹搜不了）；旁边还有「跳到第几页」，比在目录里翻快。
  * 每一页有「写这一页」「往前挪 / 往后挪」「删掉这一页」；上面有「加一页」「导入 PDF」「导出 PDF」「改信息」「删除笔记本」。
  * 数据都存在本机（store/db.ts），写完自动存，没有「发布」这一步。
  */
@@ -15,6 +17,8 @@ import Settings2 from 'lucide-vue-next/dist/esm/icons/settings-2.js'
 import Trash2 from 'lucide-vue-next/dist/esm/icons/trash-2.js'
 import PenLine from 'lucide-vue-next/dist/esm/icons/pen-line.js'
 import LoaderCircle from 'lucide-vue-next/dist/esm/icons/loader-circle.js'
+import Search from 'lucide-vue-next/dist/esm/icons/search.js'
+import X from 'lucide-vue-next/dist/esm/icons/x.js'
 import CardHead from '@/components/ui/CardHead.vue'
 import { showToast } from '@/components/ui/toast'
 import NotebookPageCard from '@/components/notebooks/NotebookPageCard.vue'
@@ -23,6 +27,7 @@ import NotebookFormDialog from '@/components/notebooks/NotebookFormDialog.vue'
 import DeleteNotebookDialog from '@/components/notebooks/DeleteNotebookDialog.vue'
 import { forgetThumb } from '@/components/notebooks/thumbs'
 import { newPageDoc, showDate } from '@/lib/notebook'
+import { normalizeQuery, parseJumpInput, parsePageQuery, searchPages } from '@/lib/search'
 import { randomInkId } from '@/ink/core/doc'
 import { checkBackgrounds, errorText, notebooks, notebooksReady, pages, pagesReady, refreshNotebooks, refreshPages, watchStore } from '@/store/state'
 import { store } from '@/store/db'
@@ -235,6 +240,50 @@ watch(
 )
 watch(pageList, () => observe())
 
+/* ---------- 找一页、快速跳页 ---------- */
+
+/*
+ * 搜的就是这本已经读进内存的页（打开笔记本时本来就整本读出来了），不连网。
+ * 输入时每按一个字算一遍：只是在字符串里找，几百页也不卡。
+ */
+const pageQuery = ref('')
+const found = computed(() => {
+  const parsed = parsePageQuery(pageQuery.value)
+  return parsed ? { parsed, hits: searchPages(list.value, parsed, numbers.value) } : null
+})
+
+/** 片段里命中的那段字标出来，一眼看到为什么找到这一页 */
+function markParts(line: string): { text: string; hit: boolean }[] {
+  const q = found.value?.parsed.text
+  if (!q) return [{ text: line, hit: false }]
+  const parts: { text: string; hit: boolean }[] = []
+  const lower = line.toLowerCase()
+  let at = 0
+  // 一行最多标几处，够了
+  for (let i = 0; i < 10; i++) {
+    const idx = lower.indexOf(q, at)
+    if (idx < 0) break
+    if (idx > at) parts.push({ text: line.slice(at, idx), hit: false })
+    parts.push({ text: line.slice(idx, idx + q.length), hit: true })
+    at = idx + q.length
+  }
+  if (at < line.length) parts.push({ text: line.slice(at), hit: false })
+  return parts
+}
+
+const jumpText = ref('')
+
+function doJump() {
+  const total = list.value.length
+  const n = parseJumpInput(jumpText.value, total)
+  if (!n) {
+    showToast(`这本只有 ${total} 页，写 1 到 ${total} 之间的页码。`, true)
+    return
+  }
+  jumpText.value = ''
+  scrollToPage(n)
+}
+
 /* ---------- 笔记本的弹窗 ---------- */
 
 const editing = ref(false)
@@ -299,6 +348,65 @@ async function afterImport(pageId: string) {
           <span>删除笔记本</span>
         </button>
         <p class="ui-bar__hint">写的东西存在这台设备上，自动保存。</p>
+      </div>
+
+      <div v-if="list.length" class="nb-find">
+        <div class="nb-find__search" role="search">
+          <Search class="nb-find__icon" :size="16" aria-hidden="true" />
+          <input
+            v-model="pageQuery"
+            type="search"
+            class="ui-input nb-find__input"
+            placeholder="找一页：页码、日期（12-07）、文字框里的字"
+            aria-label="在这本里找一页"
+            autocomplete="off"
+            enterkeyhint="search"
+            @keydown.esc="pageQuery = ''"
+          />
+          <button v-if="pageQuery" type="button" class="nb-find__clear" aria-label="清掉" @click="pageQuery = ''">
+            <X :size="16" aria-hidden="true" />
+          </button>
+        </div>
+        <label v-if="list.length > 1" class="nb-find__jump">
+          <span>跳到第</span>
+          <input
+            v-model="jumpText"
+            class="ui-input nb-find__jump-input"
+            inputmode="numeric"
+            autocomplete="off"
+            :placeholder="String(current)"
+            :aria-label="`跳到第几页（1 到 ${list.length}），按回车跳`"
+            @keydown.enter.prevent="doJump"
+          />
+          <span>页</span>
+        </label>
+      </div>
+
+      <div v-if="found" class="nb-found" role="region" aria-label="找到的页">
+        <p class="nb-found__head" role="status">
+          <template v-if="found.hits.length">找到 {{ found.hits.length }} 页</template>
+          <template v-else>没有找到「{{ normalizeQuery(pageQuery) }}」。手写笔迹搜不了，可以搜文字框里打的字、页码或日期。</template>
+          <button v-if="!found.hits.length" type="button" class="ui-link-btn" @click="pageQuery = ''">清掉</button>
+        </p>
+        <ul v-if="found.hits.length" class="nb-found__list">
+          <li v-for="hit in found.hits" :key="hit.page.id">
+            <button type="button" class="nb-found__item" @click="scrollToPage(numbers[hit.page.id])">
+              <span class="nb-found__thumb" :style="{ aspectRatio: `${hit.page.doc.width} / ${hit.page.doc.height}` }">
+                <PageThumb :page="hit.page" />
+              </span>
+              <span class="nb-found__body">
+                <span class="nb-found__n">第 {{ numbers[hit.page.id] }} 页</span>
+                <span v-for="(s, i) in hit.match.snippets" :key="i" class="nb-found__snippet">
+                  <template v-for="(part, j) in markParts(s)" :key="j">
+                    <mark v-if="part.hit">{{ part.text }}</mark>
+                    <template v-else>{{ part.text }}</template>
+                  </template>
+                </span>
+                <time class="nb-found__time" :datetime="new Date(hit.page.updated).toISOString()">{{ showDate(hit.page.updated) }}</time>
+              </span>
+            </button>
+          </li>
+        </ul>
       </div>
 
       <div v-if="list.length" class="nb-body" :class="{ 'has-rail': list.length > 1 }">
@@ -424,6 +532,147 @@ async function afterImport(pageId: string) {
   margin-bottom: 18px;
 }
 
+/* ---------- 找一页、快速跳页 ---------- */
+.nb-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  margin: 0 0 18px;
+}
+.nb-find__search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.nb-find__icon {
+  position: absolute;
+  left: 12px;
+  color: var(--blog-text-3);
+  pointer-events: none;
+}
+.nb-find__input {
+  padding-left: 36px;
+  padding-right: 44px;
+  border-radius: 999px;
+}
+/* Safari 自带的「叉」和我们的清掉按钮重复，藏起来 */
+.nb-find__input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.nb-find__clear {
+  position: absolute;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--blog-text-3);
+}
+.nb-find__clear:hover {
+  color: var(--blog-accent);
+  background: var(--blog-accent-softer);
+}
+.nb-find__jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  white-space: nowrap;
+  color: var(--blog-text-2);
+}
+.nb-find__jump-input {
+  width: 4.5em;
+  min-width: 64px;
+  padding-inline: 6px;
+  border-radius: 999px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 搜索结果：一条一页，点一条跳到那一页 */
+.nb-found {
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border: 1px dashed color-mix(in srgb, var(--blog-accent) 38%, transparent);
+  border-radius: 14px;
+  background: var(--blog-accent-softer);
+}
+.nb-found__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0 0 8px;
+  font-size: 14px;
+  color: var(--blog-text-2);
+}
+.nb-found__list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nb-found__item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--blog-border);
+  border-radius: 10px;
+  background: var(--blog-card);
+  text-align: left;
+}
+.nb-found__item:hover {
+  border-color: var(--blog-border-glow);
+}
+.nb-found__item:focus-visible {
+  outline: 2px solid var(--blog-accent);
+  outline-offset: 2px;
+}
+.nb-found__thumb {
+  display: block;
+  flex: 0 0 auto;
+  height: 64px;
+  overflow: hidden;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px var(--blog-border);
+}
+.nb-found__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.nb-found__n {
+  font-size: 13px;
+  color: var(--blog-accent);
+  font-variant-numeric: tabular-nums;
+}
+.nb-found__snippet {
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--blog-text);
+  overflow-wrap: anywhere;
+}
+.nb-found__snippet mark {
+  padding: 0 1px;
+  border-radius: 3px;
+  background: var(--blog-accent-soft);
+  color: inherit;
+}
+.nb-found__time {
+  font-size: 12.5px;
+  color: var(--blog-text-3);
+}
+
 /* ---------- 目录 + 页 ---------- */
 .nb-body {
   display: grid;
@@ -545,6 +794,12 @@ async function afterImport(pageId: string) {
   .nb-view__meta,
   .nb-view__example {
     padding-inline: 4px;
+  }
+  .nb-find__search {
+    flex-basis: 100%;
+  }
+  .nb-found {
+    padding: 10px 12px;
   }
   .nb-thumb__img {
     height: 80px;
