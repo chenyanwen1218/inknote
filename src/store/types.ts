@@ -76,6 +76,10 @@ export interface StoreApi {
   savePage(page: PageRecord): Promise<void>
   deletePage(id: string): Promise<void>
   reorderPages(notebookId: string, ids: string[]): Promise<void>
+  /** 复制一页到某本（可以是同一本）：新的一页（id 新生成）加在目标的最后；doc 原样，图片、背景图引用同一份，不复制文件。目标笔记本的 updated 跟着变 */
+  copyPage(pageId: string, toNotebookId: string): Promise<PageRecord>
+  /** 移动一页到另一本（同一本里挪位置用 reorderPages）：从原来的顺序里拿掉、加到目标的最后；两本的 updated 都变 */
+  movePage(pageId: string, toNotebookId: string): Promise<PageRecord>
 
   /* 图片 */
   putImage(src: string, blob: Blob, meta: { width: number; height: number; ext: string }): Promise<void>

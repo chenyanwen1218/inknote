@@ -517,6 +517,37 @@ export const store: StoreApi = {
     notify()
   },
 
+  async copyPage(pageId, toNotebookId): Promise<PageRecord> {
+    const row = (await readOne(PAGES, pageId)) as unknown as PageRecord | undefined
+    if (!row) throw new Error('这一页已经不在了。')
+    const target = await notebookOfPage(toNotebookId)
+    if (!target) throw new Error('要复制到的那本笔记本已经不在了。')
+    // 图片和 PDF 背景图引用同一份，不复制文件；原来那一页不动
+    const page: PageRecord = { id: randomInkId(), notebookId: target.id, doc: clone(row.doc), updated: row.updated || nowMs() }
+    await writeRow(PAGES, page as unknown as Row)
+    const pageOrder = target.pageOrder.includes(page.id) ? target.pageOrder : [...target.pageOrder, page.id]
+    await writeRow(NOTEBOOKS, { ...target, pageOrder, updated: nowMs() } as unknown as Row)
+    notify()
+    return clone(page)
+  },
+
+  async movePage(pageId, toNotebookId): Promise<PageRecord> {
+    const row = (await readOne(PAGES, pageId)) as unknown as PageRecord | undefined
+    if (!row) throw new Error('这一页已经不在了。')
+    if (row.notebookId === toNotebookId) throw new Error('这一页就在这本笔记本里，不用移。')
+    const target = await notebookOfPage(toNotebookId)
+    if (!target) throw new Error('要移到的那本笔记本已经不在了。')
+    const moved: PageRecord = { ...row, notebookId: target.id }
+    await writeRow(PAGES, moved as unknown as Row)
+    // 从原来那本的顺序里拿掉，加到目标的最后；两本的「更新于」都跟着变
+    const source = await notebookOfPage(row.notebookId)
+    if (source) await writeRow(NOTEBOOKS, { ...source, pageOrder: source.pageOrder.filter((x) => x !== pageId), updated: nowMs() } as unknown as Row)
+    const pageOrder = target.pageOrder.includes(pageId) ? target.pageOrder : [...target.pageOrder, pageId]
+    await writeRow(NOTEBOOKS, { ...target, pageOrder, updated: nowMs() } as unknown as Row)
+    notify()
+    return clone(moved)
+  },
+
   async putImage(src, blob, meta): Promise<void> {
     const row: ImageRow = {
       src,

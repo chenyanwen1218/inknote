@@ -4,7 +4,8 @@
  * 旁边（手机和平板上是上面）是页面目录，点缩略图跳到那一页。
  * 多了以后顶上有个搜索框：按页码（12、第12页）、日期（2026-12、12-07、今天、昨天）、
  * 文字框里打的字找一页（手写笔迹搜不了）；旁边还有「跳到第几页」，比在目录里翻快。
- * 每一页有「写这一页」「往前挪 / 往后挪」「删掉这一页」；上面有「加一页」「导入 PDF」「导出 PDF」「改信息」「删除笔记本」。
+ * 每一页有「写这一页」「往前挪 / 往后挪」「复制这一页 / 移到别的本」「删掉这一页」；上面有「加一页」「导入 PDF」「导出 PDF」「改信息」「删除笔记本」。
+ * 复制 / 移动到别的本时弹窗问放进哪本（CopyMovePageDialog），图片和背景图两边引用同一份。
  * 数据都存在本机（store/db.ts），写完自动存，没有「发布」这一步。
  */
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -25,6 +26,7 @@ import NotebookPageCard from '@/components/notebooks/NotebookPageCard.vue'
 import PageThumb from '@/components/notebooks/PageThumb.vue'
 import NotebookFormDialog from '@/components/notebooks/NotebookFormDialog.vue'
 import DeleteNotebookDialog from '@/components/notebooks/DeleteNotebookDialog.vue'
+import CopyMovePageDialog from '@/components/notebooks/CopyMovePageDialog.vue'
 import { forgetThumb } from '@/components/notebooks/thumbs'
 import { newPageDoc, showDate } from '@/lib/notebook'
 import { normalizeQuery, parseJumpInput, parsePageQuery, searchPages } from '@/lib/search'
@@ -153,6 +155,34 @@ async function removePage(page: PageRecord) {
     showToast('这一页删掉了。')
   } catch (e) {
     showToast(errorText(e), true)
+  }
+}
+
+/* ---------- 复制这一页 / 移到别的本 ---------- */
+
+/** 弹窗开着时在处理的那一页；没开是 null */
+const transferring = ref<{ page: PageRecord; mode: 'copy' | 'move' } | null>(null)
+
+function askTransfer(page: PageRecord, mode: 'copy' | 'move') {
+  // 只有一本笔记本时没有别的本可以移
+  if (mode === 'move' && notebooks.value.length < 2) {
+    showToast('只有一本笔记本，先建一本再移。')
+    return
+  }
+  transferring.value = { page, mode }
+}
+
+async function onTransferred({ mode, notebook: target, page: moved }: { mode: 'copy' | 'move'; notebook: Notebook; page: PageRecord }) {
+  transferring.value = null
+  showToast(mode === 'copy' ? `复制好了，在《${target.title}》的最后。` : `移到《${target.title}》了。`)
+  // 页变了：笔记本列表（页数、更新时间）、这本里的页重新读，目录、找一页、页码都跟着对
+  await refreshNotebooks()
+  await reload()
+  await nextTick()
+  // 复制到同一本时，直接滚到新出来的一页
+  if (mode === 'copy' && target.id === notebook.value?.id) {
+    const n = numbers.value[moved.id]
+    if (n) scrollToPage(n)
   }
 }
 
@@ -435,6 +465,8 @@ async function afterImport(pageId: string) {
             :numbers="numbers"
             @write="openEditor(p.id)"
             @move="(dir) => move(p, dir)"
+            @copy="askTransfer(p, 'copy')"
+            @move-to="askTransfer(p, 'move')"
             @remove="removePage(p)"
             @link="onLink"
             @restore-background="restoring = true"
@@ -456,6 +488,15 @@ async function afterImport(pageId: string) {
       <ImportPdfDialog v-if="importing" :notebook="notebook" :pages="list" @imported="afterImport" @close="importing = false" />
       <ImportPdfDialog v-if="restoring" restore :notebook="notebook" :pages="list" @close="restoring = false" />
       <ExportPdfDialog v-if="exporting" :notebook="notebook" :pages="list" @close="exporting = false" />
+      <CopyMovePageDialog
+        v-if="transferring"
+        :mode="transferring.mode"
+        :notebook="notebook"
+        :page="transferring.page"
+        :n="numbers[transferring.page.id] ?? 1"
+        @done="onTransferred"
+        @close="transferring = null"
+      />
 
       <InkHost v-if="writing" ref="editor" :notebook="notebook" :pages="list" :start-page-id="writing" @close="onEditorClose" @add-page="addPage($event)" />
     </template>

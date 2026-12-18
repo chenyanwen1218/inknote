@@ -1,12 +1,15 @@
 <script setup lang="ts">
 /*
  * 一本笔记本里的一页：上面是这一页的样子（InkViewer：胶带点一下揭开，能放大看，页签点一下跳页），
- * 下面是「第 N 页」、背景图在不在，和这一页的工具（写这一页、往前挪、往后挪、删掉这一页）。
+ * 下面是「第 N 页」、背景图在不在，和这一页的工具（写这一页、往前挪、往后挪、
+ * 复制这一页 / 移到别的本、删掉这一页）。
  * 滚到附近才把这一页画出来（一页画一张位图、一份 SVG，iPad 上不会一次画很多页）。
  */
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import ArrowUp from 'lucide-vue-next/dist/esm/icons/arrow-up.js'
 import ArrowDown from 'lucide-vue-next/dist/esm/icons/arrow-down.js'
+import Copy from 'lucide-vue-next/dist/esm/icons/copy.js'
+import FolderInput from 'lucide-vue-next/dist/esm/icons/folder-input.js'
 import PenLine from 'lucide-vue-next/dist/esm/icons/pen-line.js'
 import Trash2 from 'lucide-vue-next/dist/esm/icons/trash-2.js'
 import HardDrive from 'lucide-vue-next/dist/esm/icons/hard-drive.js'
@@ -35,6 +38,10 @@ const props = defineProps<{
 const emit = defineEmits<{
   write: []
   move: [dir: -1 | 1]
+  /** 复制这一页（问复制到哪本，弹窗在 NotebookView 里） */
+  copy: []
+  /** 移到别的本（问移到哪本，弹窗在 NotebookView 里） */
+  'move-to': []
   remove: []
   link: [target: { page?: string; url?: string }]
   'restore-background': []
@@ -176,6 +183,14 @@ const confirming = ref(false)
         <button type="button" class="ui-icon-btn" :disabled="n >= total" :aria-label="`把第 ${n} 页往后挪`" title="往后挪" @click="emit('move', 1)">
           <ArrowDown :size="18" aria-hidden="true" />
         </button>
+        <button type="button" class="blog-btn is-ghost ui-btn nb-tools__act" :aria-label="`复制第 ${n} 页到别的笔记本`" @click="emit('copy')">
+          <Copy :size="16" aria-hidden="true" />
+          <span>复制这一页</span>
+        </button>
+        <button type="button" class="blog-btn is-ghost ui-btn nb-tools__act" :aria-label="`把第 ${n} 页移到别的笔记本`" @click="emit('move-to')">
+          <FolderInput :size="16" aria-hidden="true" />
+          <span>移到别的本</span>
+        </button>
         <button type="button" class="ui-icon-btn is-danger" :aria-label="`删掉第 ${n} 页`" title="删掉这一页" @click="confirming = true">
           <Trash2 :size="18" aria-hidden="true" />
         </button>
@@ -284,13 +299,20 @@ const confirming = ref(false)
 }
 .nb-tools {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  justify-content: flex-end;
+  gap: 4px 2px;
   margin-left: auto;
 }
 .nb-tools__write {
   min-height: 40px;
   padding: 0 14px;
+  font-size: 13px;
+}
+.nb-tools__act {
+  min-height: 44px;
+  padding: 0 12px;
   font-size: 13px;
 }
 
