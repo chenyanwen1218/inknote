@@ -3,7 +3,8 @@
  * 全屏写一页：外面是画板 InkEditor，顶栏最右边放这里的东西：保存的状态、上一页、页码（点开是页面列表）、下一页、加一页。
  * 换页时同时换 pageKey 和 modelValue，画板清掉撤销记录、把新的一页放进屏幕。
  *
- * 每改一笔，停下来 0.6 秒就存进这台设备（store/db.ts）；换页、关掉、切到别的应用时马上存。
+ * 每改一笔，停下来一会儿就存进这台设备（默认 0.6 秒，设置页可以调，见 lib/prefs.ts 的 autosaveMs）；
+ * 换页、关掉、切到别的应用时马上存。
  * 打开一页：从 store 读这一页。开着画板时按平板、手机的返回键只关掉画板，不离开这一页。
  * 导入 PDF 的页上有页签（能点的区域）：用手指点一下，先存好这一页，再跳到它指的那一页。
  *
@@ -23,6 +24,7 @@ import { backgroundHere, errorText, mode, resolveImage, storeImage } from '@/sto
 import type { Notebook, PageRecord } from '@/store/types'
 import { showToast } from '@/components/ui/toast'
 import PageThumb from '@/components/notebooks/PageThumb.vue'
+import { prefs } from '@/lib/prefs'
 import '@/styles/ui.css'
 
 const props = defineProps<{ notebook: Notebook; pages: PageRecord[]; startPageId: string }>()
@@ -89,12 +91,12 @@ function flush(): Promise<void> {
   return chain
 }
 
-/** 每改一笔：停下来 0.6 秒就存 */
+/** 每改一笔：停下来一会儿就存（多久看设置，默认 0.6 秒） */
 function onChange(next: InkDoc) {
   doc.value = next
   saveState.value = 'pending'
   clearTimeout(timer)
-  timer = setTimeout(flush, 600)
+  timer = setTimeout(flush, prefs.autosaveMs)
 }
 
 /* ---------- 换页 ---------- */

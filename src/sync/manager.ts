@@ -1,18 +1,20 @@
 /*
  * 备份的「总管」：顶栏状态（SyncStatus.vue）和设置面板（SyncPanel.vue）都看这里的 syncState。
- * - 每 30 秒看一眼笔记本有没有变（updated、页的数量），变了就在 2 秒没有新改动以后自动备份
+ * - 隔一会儿看一眼笔记本有没有变（updated、页的数量），变了就在没有新改动以后自动备份。
+ *   这两段时间在设置页里可以调（lib/prefs.ts 的 backupPollMs、backupDebounceMs），默认 30 秒 / 2 秒，改了马上生效
  * - 页面切到后台前如果有没备份的改动，立刻备份一次（visibilitychange）
  * - 失败不刷屏：错误记在 syncState.lastError，自动重试隔 5 分钟起
  * 本机存储（src/store/db.ts 的 store）由界面在启动时用 attachStore 交进来，这里不直接 import，
  * 测试里可以换成假的 store。令牌只存在 localStorage（settings.ts）。
  */
-import { reactive } from 'vue'
+import { reactive, watch } from 'vue'
 import type { StoreApi } from '../store/types'
 import type { BackupState, SyncProgress, SyncTarget, SyncViewer } from './types'
 import { runBackup, checkAborted, buildBackupFiles, fingerprintFiles } from './backup'
 import { downloadBackup, peekBackup } from './restore'
 import { syncErrorMessage } from './github'
 import { inkEditing } from '../lib/flags'
+import { prefs } from '../lib/prefs'
 import {
   clearToken,
   createClient,
@@ -27,10 +29,6 @@ import {
   targetKey
 } from './settings'
 
-/** 隔多久看一眼有没有变化 */
-const POLL_MS = 30_000
-/** 变了以后，等这么多毫秒没有新改动再备份 */
-const DEBOUNCE_MS = 2_000
 /** 自动备份失败后，隔这么久才再自动试（手动「立即备份」不受限制） */
 const ERROR_BACKOFF_MS = 5 * 60_000
 /** 上次同步到哪儿了（判断「有没备份的改动」的基准），存在本机 */
@@ -143,7 +141,15 @@ function scheduleAutoBackup(): void {
   debounceTimer = setTimeout(() => {
     debounceTimer = null
     void autoBackup()
-  }, DEBOUNCE_MS)
+  }, backupTiming().debounceMs)
+}
+
+/**
+ * 自动备份现在用的两个时间：隔多久看一眼、变了以后等多久再备份。
+ * 都来自设置（lib/prefs.ts），设置页改了这里马上跟着变。单独拿出来，测试里能直接看
+ */
+export function backupTiming(): { pollMs: number; debounceMs: number } {
+  return { pollMs: prefs.backupPollMs, debounceMs: prefs.backupDebounceMs }
 }
 
 async function autoBackup(): Promise<void> {
@@ -309,7 +315,7 @@ export function saveSettings(input: { token: string; target: SyncTarget }): void
   if (syncState.hasToken) {
     // 刚设置好：问一句要不要恢复；有改动就备份一次
     void checkRestoreOffer()
-    setTimeout(() => void poll(), DEBOUNCE_MS)
+    setTimeout(() => void poll(), backupTiming().debounceMs)
   } else {
     syncState.offerRestore = null
   }
@@ -327,6 +333,13 @@ export function signOut(): void {
 /* ---------- 启动 ---------- */
 
 let listening = false
+let pollTimer: ReturnType<typeof setInterval> | null = null
+
+/** 按设置里的间隔起一个「看一眼」的定时器；设置改了重新起一个，马上按新的来 */
+function armPoll(): void {
+  if (pollTimer) clearInterval(pollTimer)
+  pollTimer = setInterval(() => void poll(), backupTiming().pollMs)
+}
 
 /**
  * 界面启动时把本机存储交进来（SyncStatus.vue 调）。只会真的启动一次。
@@ -342,7 +355,8 @@ export function attachStore(api: StoreApi): void {
 
   if (!listening && typeof document !== 'undefined') {
     listening = true
-    setInterval(() => void poll(), POLL_MS)
+    armPoll()
+    watch(() => prefs.backupPollMs, armPoll)
     const onHide = () => {
       if (document.visibilityState === 'hidden' && syncState.dirty) void autoBackup()
     }

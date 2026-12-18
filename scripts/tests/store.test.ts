@@ -187,13 +187,14 @@ test('图片清理：没人用的删掉，还有页在用的留着', async () =>
   await store.savePage(
     page('p1', nb.id, doc({ items: [{ type: 'image', id: 'i1', src: used, x: 0, y: 0, width: 10, height: 10 }] }))
   )
-  await store.cleanupImages()
+  assert.equal(await store.cleanupImages(), 1)
   assert.deepEqual(await bytes(await store.getImage(used)), [9])
   assert.equal(await store.getImage(unused), null)
 
-  // 页删掉以后再清理，图片也跟着没了
+  // 页删掉以后再清理，图片也跟着没了（删页时已经顺手清过，这里再清就没有了）
   await store.deletePage('p1')
   assert.equal(await store.getImage(used), null)
+  assert.equal(await store.cleanupImages(), 0)
 })
 
 test('图片清理：读不出来时什么都不删（拿不准就不删）', async () => {
@@ -202,10 +203,36 @@ test('图片清理：读不出来时什么都不删（拿不准就不删）', as
   const { store } = await freshStore()
   const s = '/ink/images/keep.webp'
   await store.putImage(s, new Blob([new Uint8Array([7])], { type: 'image/webp' }), { width: 1, height: 1, ext: 'webp' })
-  await store.cleanupImages()
+  assert.equal(await store.cleanupImages(), 0)
   // 直接看假数据库里还有没有这一行（读取是坏的，读不出来）
   const rows = fake.databases.get('inknote')!.stores.get('images')!.rows
   assert.equal(rows.has(s), true)
+})
+
+test('本机有多少东西：笔记本、页、图片各数一遍（设置页「本机数据」用）', async () => {
+  g.indexedDB = createFakeIndexedDB()
+  const { store, countLocalData } = await freshStore()
+  assert.deepEqual(await countLocalData(), { notebooks: 0, pages: 0, images: 0 })
+
+  const a = await store.createNotebook({ title: '一本', slug: 'one' })
+  const b = await store.createNotebook({ title: '两本', slug: 'two' })
+  await store.savePage(page('p1', a.id))
+  await store.savePage(page('p2', a.id))
+  await store.savePage(page('p3', b.id))
+  await store.putImage('/ink/images/a.webp', new Blob([new Uint8Array([1])], { type: 'image/webp' }), { width: 1, height: 1, ext: 'webp' })
+  await store.putImage('/ink/images/b.webp', new Blob([new Uint8Array([2])], { type: 'image/webp' }), { width: 1, height: 1, ext: 'webp' })
+  assert.deepEqual(await countLocalData(), { notebooks: 2, pages: 3, images: 2 })
+
+  await store.deletePage('p3')
+  // 删页时顺手清理：两张图片没有页在用，一起没了
+  assert.deepEqual(await countLocalData(), { notebooks: 2, pages: 2, images: 0 })
+
+  // 没有 IndexedDB（只放在内存里）也数得出来
+  delete g.indexedDB
+  const mem = await freshStore()
+  const nb = await mem.store.createNotebook({ title: '内存里的一本' })
+  await mem.store.savePage(page('m1', nb.id))
+  assert.deepEqual(await mem.countLocalData(), { notebooks: 1, pages: 1, images: 0 })
 })
 
 /* ---------------- 备份、恢复 ---------------- */

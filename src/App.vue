@@ -1,40 +1,52 @@
 <script setup lang="ts">
 /*
- * 应用的外壳：顶栏（名字、备份状态、明暗切换）+ 当前页面（书架 / 一本笔记本）+ 提示条。
- * 明暗：第一次打开跟系统；点过按钮以后记住（localStorage 的 inknote-theme）
+ * 应用的外壳：顶栏（名字、备份状态、明暗切换、设置）+ 当前页面（书架 / 一本笔记本 / 设置）+ 提示条。
+ * 明暗默认跟系统；点过顶栏的按钮就在设置里记住（lib/prefs.ts 的 theme），
+ * 选了「跟随系统」时系统切深浅色这里跟着变。
  * 本机存不了东西时（无痕模式、空间满了）在顶栏下面一直提示：这次写的东西刷新就没了
  */
-import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import CircleAlert from 'lucide-vue-next/dist/esm/icons/circle-alert.js'
 import Moon from 'lucide-vue-next/dist/esm/icons/moon.js'
+import Settings from 'lucide-vue-next/dist/esm/icons/settings.js'
 import Sun from 'lucide-vue-next/dist/esm/icons/sun.js'
 import { route } from './router'
 import ShelfView from './views/ShelfView.vue'
 import SyncStatus from './components/sync/SyncStatus.vue'
 import UiToastHost from './components/ui/UiToastHost.vue'
 import { mode } from './store/state'
+import { prefs, setPref } from './lib/prefs'
 
-// 一本笔记本的页面只在打开它时才下载
+// 一本笔记本的页面、设置页只在打开它们时才下载
 const NotebookView = defineAsyncComponent(() => import('./views/NotebookView.vue'))
+const SettingsView = defineAsyncComponent(() => import('./views/SettingsView.vue'))
 
 type Theme = 'light' | 'dark'
-const theme = ref<Theme>('light')
+/** 系统现在是深是浅（选了「跟随系统」时看它） */
+const systemDark = ref(false)
+const darkQuery = typeof matchMedia === 'undefined' ? null : matchMedia('(prefers-color-scheme: dark)')
+
+const theme = computed<Theme>(() => (prefs.theme === 'system' ? (systemDark.value ? 'dark' : 'light') : prefs.theme))
 
 function apply(t: Theme) {
-  theme.value = t
   document.documentElement.classList.toggle('dark', t === 'dark')
 }
+function onSystemChange(e: MediaQueryListEvent) {
+  systemDark.value = e.matches
+}
+
+watch(theme, apply)
 
 onMounted(() => {
-  const saved = localStorage.getItem('inknote-theme') as Theme | null
-  const system: Theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-  apply(saved ?? system)
+  systemDark.value = darkQuery?.matches ?? false
+  apply(theme.value)
+  darkQuery?.addEventListener?.('change', onSystemChange)
 })
+onUnmounted(() => darkQuery?.removeEventListener?.('change', onSystemChange))
 
+/** 顶栏的按钮：换成相反的明暗，并记下来（和以前一样） */
 function toggleTheme() {
-  const next: Theme = theme.value === 'dark' ? 'light' : 'dark'
-  localStorage.setItem('inknote-theme', next)
-  apply(next)
+  setPref('theme', theme.value === 'dark' ? 'light' : 'dark')
 }
 
 const page = computed(() => route.value.name)
@@ -48,6 +60,9 @@ const page = computed(() => route.value.name)
       <button type="button" class="app__icon" :aria-label="theme === 'dark' ? '换成浅色' : '换成深色'" @click="toggleTheme">
         <component :is="theme === 'dark' ? Sun : Moon" :size="18" aria-hidden="true" />
       </button>
+      <a class="app__icon" :class="{ 'is-on': page === 'settings' }" href="#/settings" aria-label="设置" title="设置" :aria-current="page === 'settings' ? 'page' : undefined">
+        <Settings :size="18" aria-hidden="true" />
+      </a>
     </header>
 
     <p v-if="mode === 'memory'" class="app__warn" role="alert">
@@ -57,6 +72,7 @@ const page = computed(() => route.value.name)
 
     <main class="app__main">
       <ShelfView v-if="page === 'shelf'" />
+      <SettingsView v-else-if="page === 'settings'" />
       <NotebookView v-else />
     </main>
 
@@ -99,7 +115,8 @@ const page = computed(() => route.value.name)
   border-radius: var(--blog-radius-sm);
   color: var(--blog-text-2);
 }
-.app__icon:hover {
+.app__icon:hover,
+.app__icon.is-on {
   background: var(--blog-accent-soft);
   color: var(--blog-accent);
 }

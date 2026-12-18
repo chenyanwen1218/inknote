@@ -75,15 +75,19 @@ export interface NotebookFormValue {
   size: Notebook['size']
 }
 
-/** 新建笔记本时表单一开始的样子 */
-export function emptyNotebookForm(taken: ReadonlySet<string>, t = Date.now()): NotebookFormValue {
+/** 新建笔记本时表单一开始的样子。defaults：纸和页面大小默认用什么（设置页里可以改，默认就是 DEFAULT_NOTEBOOK） */
+export function emptyNotebookForm(
+  taken: ReadonlySet<string>,
+  t = Date.now(),
+  defaults: Pick<Notebook, 'paper' | 'size'> = DEFAULT_NOTEBOOK
+): NotebookFormValue {
   return {
     title: '',
     description: '',
     slug: uniqueSlug(slugFromTitle('', t), taken),
     cover: { ...DEFAULT_NOTEBOOK.cover },
-    paper: { ...DEFAULT_NOTEBOOK.paper },
-    size: DEFAULT_NOTEBOOK.size
+    paper: { ...defaults.paper },
+    size: defaults.size
   }
 }
 

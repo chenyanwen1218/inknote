@@ -394,6 +394,22 @@ export async function cleanupBackgrounds(candidates: string[]): Promise<number> 
   }
 }
 
+/* ---------------- 本机数据的数量（设置页「本机数据」用） ---------------- */
+
+export interface LocalCounts {
+  notebooks: number
+  pages: number
+  /** 页里插的图片（导入 PDF 的背景图不在里面，那些在 ink/pdf/backgrounds.ts） */
+  images: number
+}
+
+/** 这台设备上现在有多少本笔记本、多少页、多少张图。读不出来的一律算 0 */
+export async function countLocalData(): Promise<LocalCounts> {
+  const count = async (name: StoreName) => (await readAll(name)).length
+  const [notebooks, pages, images] = await Promise.all([count(NOTEBOOKS), count(PAGES), count(IMAGES)])
+  return { notebooks, pages, images }
+}
+
 /* ---------------- StoreApi ---------------- */
 
 export const store: StoreApi = {
@@ -523,26 +539,31 @@ export const store: StoreApi = {
 
   /**
    * 删掉再也没有页用到的图片。保守：只要有一页读不出来（不知道它用了什么），或者一张图片的名字都看不出来，就什么都不删。
-   * 返回删掉了几张
+   * 返回删掉了几张（读不出来时返回 0，什么都没删）
    */
-  async cleanupImages(): Promise<void> {
+  async cleanupImages(): Promise<number> {
     let pages: PageRecord[]
     let images: ImageRow[]
     try {
       pages = (await readAll(PAGES, true)) as unknown as PageRecord[]
       images = (await readAll(IMAGES, true)) as unknown as ImageRow[]
     } catch {
-      return
+      return 0
     }
     const used = new Set<string>()
     for (const p of pages) {
-      if (!p || !Array.isArray(p.doc?.items)) return
+      if (!p || !Array.isArray(p.doc?.items)) return 0
       imageSrcsOf(p, used)
     }
+    let removed = 0
     for (const img of images) {
       if (!img?.src) continue
-      if (!used.has(img.src)) await removeRow(IMAGES, img.src)
+      if (!used.has(img.src)) {
+        await removeRow(IMAGES, img.src)
+        removed++
+      }
     }
+    return removed
   },
 
   async snapshot(): Promise<StoreSnapshot> {

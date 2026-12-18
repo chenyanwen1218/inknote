@@ -6,7 +6,7 @@
  * 从博客里的 ExportPdfDialog.vue 搬过来的：页直接从本机存储里拿，没有草稿这一步。
  * 选了哪几页记在 localStorage（lib/export-pick.ts），只影响下次打开弹窗时默认勾谁。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import FileDown from 'lucide-vue-next/dist/esm/icons/file-down.js'
 import LoaderCircle from 'lucide-vue-next/dist/esm/icons/loader-circle.js'
 import CircleCheck from 'lucide-vue-next/dist/esm/icons/circle-check.js'
@@ -14,9 +14,11 @@ import Check from 'lucide-vue-next/dist/esm/icons/check.js'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import PageThumb from './PageThumb.vue'
 import { pdfFileName } from '@/lib/notebook'
+import { EXPORT_WIDTH_OPTIONS, prefs } from '@/lib/prefs'
 import {
   SLOW_PICK_COUNT,
   estimateExportMb,
+  estimateMbPerPage,
   initialPick,
   isWrittenPage,
   loadExportPick,
@@ -28,6 +30,7 @@ import type { Notebook, PageRecord } from '@/store/types'
 
 const props = defineProps<{ notebook: Notebook; pages: PageRecord[] }>()
 const emit = defineEmits<{ close: [] }>()
+const widthName = useId()
 
 type Phase = 'ready' | 'working' | 'done' | 'error'
 const phase = ref<Phase>('ready')
@@ -52,11 +55,18 @@ const picked = ref<Set<string>>(start.picked)
 /** 还没勾上的新页有几页（都勾上了提示就消失） */
 const freshLeft = computed(() => start.fresh.filter((id) => !picked.value.has(id)).length)
 
+/** 每页位图多宽（像素）：一开始用设置里的（lib/prefs.ts 的 exportWidth），在这里改只影响这一次导出 */
+const width = ref(prefs.exportWidth)
+const perPageText = computed(() => {
+  const mb = estimateMbPerPage(width.value)
+  return mb >= 1 ? `${mb.toFixed(1)} MB` : `${mb.toFixed(2)} MB`
+})
+
 /** 勾着的页，按笔记本里的顺序 */
 const pickedPages = computed(() => props.pages.filter((p) => picked.value.has(p.id)))
 const pickedCount = computed(() => pickedPages.value.length)
 const estimateText = computed(() => {
-  const mb = estimateExportMb(pickedCount.value)
+  const mb = estimateExportMb(pickedCount.value, width.value)
   if (!mb) return ''
   return mb >= 10 ? `${Math.round(mb)} MB` : `${mb.toFixed(1)} MB`
 })
@@ -132,6 +142,7 @@ async function run() {
       {
         title: props.notebook.title,
         includeBackground: true,
+        imageWidth: width.value,
         signal,
         onProgress: (d, t) => {
           done.value = d
@@ -229,10 +240,24 @@ onBeforeUnmount(() => {
 
         <p class="pick__stat" role="status">
           已选 {{ pickedCount }} 页<template v-if="estimateText">，预计大约 {{ estimateText }}</template>
-          <span class="pick__dim">（按每页约 0.4 MB 估的，仅供参考）</span>
+          <span class="pick__dim">（按每页约 {{ perPageText }} 估的，仅供参考）</span>
         </p>
         <p v-if="freshLeft" class="pick__note">有 {{ freshLeft }} 页新页没选上，要导出的话点一下它的缩略图。</p>
         <p v-if="slowHint" class="pick__note">页多会慢，可以先导出一部分。</p>
+
+        <fieldset class="pick__clarity" aria-describedby="pick-clarity-hint">
+          <legend class="pick__label">清晰度</legend>
+          <div class="pick__quick">
+            <label v-for="o in EXPORT_WIDTH_OPTIONS" :key="o.value" class="pick-btn pick__opt" :class="{ 'is-on': width === o.value }">
+              <input v-model="width" type="radio" :name="widthName" :value="o.value" class="sr-only" />
+              <span>{{ o.label }}</span>
+              <span class="sr-only">（每页位图宽 {{ o.value }} 像素）</span>
+            </label>
+          </div>
+          <p id="pick-clarity-hint" class="pick__dim pick__clarity-hint">
+            越清楚文件越大、导出越慢。默认用设置页里的那一档，在这里改只影响这一次。
+          </p>
+        </fieldset>
       </div>
 
       <p class="ui-note ui-gap">PDF 直接下载到这台设备，不会上传。页签会保留（指向没选中的页的会去掉）；背景图不在这台设备上的页，导出来只有纸的颜色。</p>
@@ -415,6 +440,30 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: 13px;
   color: var(--blog-accent);
+}
+.pick__clarity {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 0;
+  padding: 0;
+  border: 0;
+}
+.pick__opt {
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+.pick__opt.is-on {
+  border-color: var(--blog-accent);
+  background: var(--blog-accent-soft);
+  color: var(--blog-accent);
+}
+.pick__opt:has(input:focus-visible) {
+  outline: 2px solid var(--blog-accent);
+  outline-offset: 2px;
+}
+.pick__clarity-hint {
+  margin: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

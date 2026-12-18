@@ -9,6 +9,7 @@ import LoaderCircle from 'lucide-vue-next/dist/esm/icons/loader-circle.js'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import NotebookForm from './NotebookForm.vue'
 import { emptyNotebookForm, slugFromTitle, slugProblem, uniqueSlug, type NotebookFormValue } from '@/lib/notebook'
+import { notebookDefaults } from '@/lib/prefs'
 import { errorText, notebooks } from '@/store/state'
 import { store } from '@/store/db'
 import type { Notebook } from '@/store/types'
@@ -24,7 +25,8 @@ function initial(): NotebookFormValue {
     const n = props.notebook
     return { title: n.title, description: n.description ?? '', slug: n.slug, cover: { ...n.cover }, paper: { ...n.paper }, size: n.size }
   }
-  return emptyNotebookForm(taken.value)
+  // 纸、纸的颜色、页面大小默认用设置里的（lib/prefs.ts），在表单里还能改
+  return emptyNotebookForm(taken.value, Date.now(), notebookDefaults())
 }
 
 const form = reactive<NotebookFormValue>(initial())

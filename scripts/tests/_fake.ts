@@ -157,7 +157,7 @@ export function createFakeStore(data?: StoreSnapshot): StoreApi & { data: StoreS
     async getImage(): Promise<Blob | null> {
       throw new Error('测试里不该调它')
     },
-    async cleanupImages(): Promise<void> {
+    async cleanupImages(): Promise<number> {
       throw new Error('测试里不该调它')
     }
   }

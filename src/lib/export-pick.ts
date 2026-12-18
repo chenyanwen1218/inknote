@@ -3,13 +3,16 @@
  * - 范围写法（3-7、3,5,8）解析成页码，中英文逗号、顿号、空格都认，写错了给一句中文提示
  * - 上次选了哪几页记在 localStorage（inknote:export-pick:<笔记本 id>），下次打开还是这个；
  *   新加的页默认不选，界面上提示一句
- * - 大小粗算：一页约 0.4 MB，只是估的
+ * - 大小粗算：1600 像素宽时一页约 0.4 MB，别的清晰度按面积比估，只是估的
  * 不引入 Vue，Node 里的测试也能用（scripts/tests/export-pick.test.ts）。
  */
 import type { InkDoc } from '../ink/types'
 
 /** 每页粗算多少 MB（导出的 PDF 一页一张 JPEG，几百 KB，按 0.4 MB 估） */
 export const ESTIMATE_MB_PER_PAGE = 0.4
+
+/** 上面那个数是按每页位图 1600 像素宽估的（默认清晰度） */
+export const ESTIMATE_BASE_WIDTH = 1600
 
 /** 选了这么多页以上，提醒一句「页多会慢」 */
 export const SLOW_PICK_COUNT = 50
@@ -124,7 +127,13 @@ export function isWrittenPage(doc: Pick<InkDoc, 'items'>): boolean {
   return doc.items.length > 0
 }
 
-/** 粗算导出的 PDF 有多大（MB）：一页约 0.4 MB */
-export function estimateExportMb(count: number): number {
-  return Math.max(0, count) * ESTIMATE_MB_PER_PAGE
+/** 粗算一页有多大（MB）：1600 像素宽时约 0.4 MB，别的清晰度按面积比估 */
+export function estimateMbPerPage(width = ESTIMATE_BASE_WIDTH): number {
+  const w = Number.isFinite(width) && width > 0 ? width : ESTIMATE_BASE_WIDTH
+  return ESTIMATE_MB_PER_PAGE * (w / ESTIMATE_BASE_WIDTH) ** 2
+}
+
+/** 粗算导出的 PDF 有多大（MB）。width：每页位图的宽（像素），不写就是默认的 1600 */
+export function estimateExportMb(count: number, width = ESTIMATE_BASE_WIDTH): number {
+  return Math.max(0, count) * estimateMbPerPage(width)
 }

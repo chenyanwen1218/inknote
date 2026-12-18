@@ -80,8 +80,8 @@ export interface StoreApi {
   /* 图片 */
   putImage(src: string, blob: Blob, meta: { width: number; height: number; ext: string }): Promise<void>
   getImage(src: string): Promise<Blob | null>
-  /** 删掉没有别的页在用的图片（保守：不确定就不删） */
-  cleanupImages(): Promise<void>
+  /** 删掉没有别的页在用的图片（保守：不确定就不删）。返回删掉了几张 */
+  cleanupImages(): Promise<number>
 
   /* 备份、恢复 */
   snapshot(): Promise<StoreSnapshot>
