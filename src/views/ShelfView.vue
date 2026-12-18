@@ -7,6 +7,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import BookImage from 'lucide-vue-next/dist/esm/icons/book-image.js'
+import BookDown from 'lucide-vue-next/dist/esm/icons/book-down.js'
 import Plus from 'lucide-vue-next/dist/esm/icons/plus.js'
 import LoaderCircle from 'lucide-vue-next/dist/esm/icons/loader-circle.js'
 import CircleAlert from 'lucide-vue-next/dist/esm/icons/circle-alert.js'
@@ -17,6 +18,7 @@ import { showToast } from '@/components/ui/toast'
 import NotebookCover from '@/components/notebooks/NotebookCover.vue'
 import NotebookFormDialog from '@/components/notebooks/NotebookFormDialog.vue'
 import DeleteNotebookDialog from '@/components/notebooks/DeleteNotebookDialog.vue'
+import ImportFromBlogDialog from '@/components/notebooks/ImportFromBlogDialog.vue'
 import { refreshNotebooks, notebooks, notebooksError, notebooksReady, watchStore, errorText } from '@/store/state'
 import { store } from '@/store/db'
 import { examplePages } from '@/lib/example'
@@ -26,6 +28,7 @@ import type { Notebook } from '@/store/types'
 import '@/styles/ui.css'
 
 const creating = ref(false)
+const importing = ref(false)
 const editing = ref<Notebook | null>(null)
 const deleting = ref<Notebook | null>(null)
 const empty = computed(() => notebooksReady.value && !notebooks.value.length)
@@ -108,6 +111,10 @@ onBeforeUnmount(stop)
   <section class="blog-card shelf">
     <CardHead :icon="BookImage" title="书架" :meta="notebooksReady ? `${notebooks.length} 本` : ''">
       <template #end>
+        <button type="button" class="blog-btn is-ghost ui-btn shelf__import" aria-label="从博客导入手写笔记本" @click="importing = true">
+          <BookDown :size="16" aria-hidden="true" />
+          <span class="shelf__import-text">从博客导入</span>
+        </button>
         <button type="button" class="blog-btn ui-btn" @click="creating = true">
           <Plus :size="16" aria-hidden="true" />
           <span>新建笔记本</span>
@@ -176,6 +183,7 @@ onBeforeUnmount(stop)
     </template>
 
     <NotebookFormDialog v-if="creating" @close="creating = false" @saved="(nb) => showToast(`建好了「${nb.title}」。`)" />
+    <ImportFromBlogDialog v-if="importing" @close="importing = false" />
     <NotebookFormDialog v-if="editing" :notebook="editing" @close="editing = null" @saved="() => showToast('改好了。')" />
     <DeleteNotebookDialog v-if="deleting" :notebook="deleting" @close="deleting = null" @deleted="onDeleted" />
   </section>
@@ -324,6 +332,16 @@ onBeforeUnmount(stop)
   .shelf__grid {
     grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
     gap: 18px 12px;
+  }
+}
+/* 屏幕窄的时候「从博客导入」只留图标，别把「新建笔记本」挤没了 */
+@media (max-width: 560px) {
+  .shelf__import-text {
+    display: none;
+  }
+  .shelf__import {
+    min-width: 44px;
+    justify-content: center;
   }
 }
 </style>

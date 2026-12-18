@@ -1,0 +1,38 @@
+# 一本手写笔记本一个文件，文件名就是网址名：这个文件对应网站上的 /notebooks/文件名。
+# 在网站上用博主模式新建笔记本、写页、发布时会自动改写这个文件，也可以手动改。
+# title 名字；description 一句话介绍；created 新建日期、updated 最后更新的日期（YYYY-MM-DD，笔记本首页按 updated 从新到旧排）
+# cover 封面：color 颜色（#rrggbb），style 花纹（plain 纯色、dots 圆点、stripes 条纹、gingham 格子、sakura 樱花）
+# paper 新加的页用的纸：kind（blank 空白、lined 横线、grid 方格、dotted 点阵）和 color 纸的颜色
+# size 新加的页的大小（a4-portrait A4 竖版、a4-landscape A4 横版、wide 16:9 宽屏）；example: true 是示例笔记本，可以删掉
+# pages 每一页，按显示顺序：id 页的编号；width、height 页面大小；
+#   json 能接着改的原始数据、svg 网站上显示的、preview 整页的位图、thumb 缩略图（docs/public 下面的路径）；updated 这一页最后发布的时间
+
+title: 示例笔记本
+description: 演示手写笔记的样子：一页 JavaScript 闭包的学习笔记，一页作用域链的小图。这是示例，博主可以随时删掉它。
+cover:
+  color: "#f4b6c8"
+  style: sakura
+paper:
+  kind: lined
+  color: "#fdf6e6"
+size: a4-portrait
+created: 2026-12-07
+updated: 2026-12-07
+example: true
+pages:
+  - id: p3v8n1tc
+    width: 1000
+    height: 1414
+    json: /ink/notebooks/sample-notebook/p3v8n1tc.json
+    svg: /ink/notebooks/sample-notebook/p3v8n1tc.svg
+    preview: /ink/notebooks/sample-notebook/p3v8n1tc.webp
+    thumb: /ink/notebooks/sample-notebook/p3v8n1tc-thumb.webp
+    updated: 2026-12-07 10:30:00
+  - id: k7q2m9xa
+    width: 1000
+    height: 1414
+    json: /ink/notebooks/sample-notebook/k7q2m9xa.json
+    svg: /ink/notebooks/sample-notebook/k7q2m9xa.svg
+    preview: /ink/notebooks/sample-notebook/k7q2m9xa.webp
+    thumb: /ink/notebooks/sample-notebook/k7q2m9xa-thumb.webp
+    updated: 2026-12-07 10:30:00
