@@ -64,7 +64,8 @@ export interface StoreApi {
   /* 笔记本 */
   listNotebooks(): Promise<Notebook[]>
   getNotebook(id: string): Promise<Notebook | null>
-  createNotebook(input: Partial<Omit<Notebook, 'id' | 'created' | 'updated'>> & { title: string }): Promise<Notebook>
+  /** 新建一本。created 不写就是现在（从博客搬笔记本过来时照搬博客里的创建日期） */
+  createNotebook(input: Partial<Omit<Notebook, 'id' | 'updated'>> & { title: string }): Promise<Notebook>
   updateNotebook(id: string, patch: Partial<Omit<Notebook, 'id'>>): Promise<Notebook>
   deleteNotebook(id: string): Promise<void>
 

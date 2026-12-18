@@ -422,7 +422,7 @@ export const store: StoreApi = {
       cover: input.cover ? { ...input.cover } : { ...DEFAULT_COVER },
       paper: input.paper ? { ...input.paper } : { ...DEFAULT_PAPER },
       size: input.size ?? 'a4-portrait',
-      created: t,
+      created: input.created ?? t,
       updated: t,
       pageOrder: [],
       example: input.example || undefined
