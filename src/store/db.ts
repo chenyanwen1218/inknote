@@ -1,6 +1,6 @@
 /*
  * 本机存储：笔记本、页、图片都放在这台设备的浏览器里（IndexedDB 的 inknote 数据库）。
- * 接口是 store/types.ts 定好的 StoreApi，备份（sync/）也按它来读、写。
+ * 接口是 store/types.ts 定好的 StoreApi，备份（sync/）和备份文件（lib/backup-file.ts）也按它来读、写。
  *
  * 三张表：
  *   notebooks  keyPath id    一本笔记本
@@ -16,7 +16,7 @@
  */
 import { isLocalBackground } from '../ink/types'
 import { randomInkId } from '../ink/core/doc'
-import { deleteBackgrounds, getBackground, listBackgrounds, putBackground } from '../ink/pdf/backgrounds'
+import { backgroundKeyOf, deleteBackgrounds, getBackground, hasBackground, listBackgrounds, putBackground } from '../ink/pdf/backgrounds'
 import { SLUG_RE, slugFromTitle, uniqueSlug } from '../lib/notebook'
 import type { Notebook, PageRecord, StoreApi, StoreSnapshot, StoredImage } from './types'
 
@@ -633,7 +633,56 @@ export const store: StoreApi = {
       await putBackground(key, bg.blob, { width: bg.width, height: bg.height, ext: bg.ext === 'webp' ? 'webp' : 'jpg' })
     }
     notify()
+  },
+
+  async addData(data, opts): Promise<void> {
+    const list = data ?? ({} as StoreSnapshot)
+    const total = (list.notebooks?.length ?? 0) + (list.pages?.length ?? 0) + (list.images?.length ?? 0) + (list.backgrounds?.length ?? 0)
+    let done = 0
+    const step = () => opts?.onProgress?.(++done, total)
+    for (const n of list.notebooks ?? []) {
+      if (opts?.signal?.aborted) throw cancelled()
+      await writeRow(NOTEBOOKS, n as unknown as Row)
+      step()
+    }
+    for (const p of list.pages ?? []) {
+      if (opts?.signal?.aborted) throw cancelled()
+      await writeRow(PAGES, p as unknown as Row)
+      step()
+    }
+    for (const img of list.images ?? []) {
+      if (opts?.signal?.aborted) throw cancelled()
+      // 这台设备上已经有这张图就不动（同一个地址只存一份）
+      if (!(await readOne(IMAGES, img.src))) {
+        await writeRow(IMAGES, {
+          src: img.src,
+          data: await img.blob.arrayBuffer(),
+          type: img.blob.type || 'image/webp',
+          width: img.width,
+          height: img.height,
+          ext: img.ext,
+          updated: img.updated || nowMs()
+        })
+      }
+      step()
+    }
+    for (const bg of list.backgrounds ?? []) {
+      if (opts?.signal?.aborted) throw cancelled()
+      const key = backgroundKeyOf(bg.src)
+      if (key && !(await hasBackground(bg.src))) {
+        await putBackground(key, bg.blob, { width: bg.width, height: bg.height, ext: bg.ext === 'webp' ? 'webp' : 'jpg' })
+      }
+      step()
+    }
+    notify()
   }
+}
+
+/** 取消：名字用 AbortError，和别的模块（备份到 GitHub、导出 PDF）一致 */
+function cancelled(): Error {
+  const e = new Error('已取消')
+  e.name = 'AbortError'
+  return e
 }
 
 /**

@@ -2,7 +2,8 @@
 /*
  * 设置（#/settings）：把以前写死的几个参数变成能调的。一页分区，改了马上生效、马上记住，没有「保存」按钮。
  * 每一项记在 localStorage（inknote:pref:<名字>），读写在 lib/prefs.ts；这里只管显示和改。
- * 底下「本机数据」数一数这台设备上有多少东西，还能清掉没用的图片、导入 PDF 的背景图（清掉前先问一句）。
+ * 底下「本机数据」数一数这台设备上有多少东西，能导出 / 导入备份文件（一个 .inknote 文件，存在自己的设备上），
+ * 还能清掉没用的图片、导入 PDF 的背景图（清掉前先问一句）。
  */
 import { computed, onMounted, ref, useId } from 'vue'
 import ArrowLeft from 'lucide-vue-next/dist/esm/icons/arrow-left.js'
@@ -13,8 +14,12 @@ import Monitor from 'lucide-vue-next/dist/esm/icons/monitor.js'
 import LoaderCircle from 'lucide-vue-next/dist/esm/icons/loader-circle.js'
 import Sparkles from 'lucide-vue-next/dist/esm/icons/sparkles.js'
 import Eraser from 'lucide-vue-next/dist/esm/icons/eraser.js'
+import FileDown from 'lucide-vue-next/dist/esm/icons/file-down.js'
+import FileUp from 'lucide-vue-next/dist/esm/icons/file-up.js'
 import CardHead from '@/components/ui/CardHead.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
+import ExportBackupDialog from '@/components/notebooks/ExportBackupDialog.vue'
+import ImportBackupDialog from '@/components/notebooks/ImportBackupDialog.vue'
 import { clearThumbs } from '@/components/notebooks/thumbs'
 import {
   AUTOSAVE_OPTIONS,
@@ -58,6 +63,9 @@ const working = ref<'' | 'images' | 'backgrounds'>('')
 const message = ref('')
 const error = ref('')
 const asking = ref(false)
+/** 导出 / 导入备份文件的弹窗 */
+const exporting = ref(false)
+const importing = ref(false)
 
 async function refreshCounts() {
   try {
@@ -323,6 +331,21 @@ const canClearBackgrounds = computed(() => !!counts.value?.backgrounds)
       </p>
 
       <div class="st-actions">
+        <button type="button" class="blog-btn is-ghost ui-btn" @click="exporting = true">
+          <FileDown :size="16" aria-hidden="true" />
+          <span>导出备份文件</span>
+        </button>
+        <button type="button" class="blog-btn is-ghost ui-btn" @click="importing = true">
+          <FileUp :size="16" aria-hidden="true" />
+          <span>从备份文件导入</span>
+        </button>
+      </div>
+      <p class="ui-note">
+        「导出备份文件」把全部笔记（包括导入 PDF 的背景图）打包成一个 .inknote 文件，存在这台设备或你的网盘里，不用网络、也不会上传；「从备份文件导入」再把这样的文件导回来，可以只补上这台设备上没有的笔记本（合并），也可以整份换掉（替换）。
+        顶栏的「备份」是另一套：自动备份到你自己的 GitHub 私有仓库。两套互不影响，想两个都用也行。
+      </p>
+
+      <div class="st-actions">
         <button type="button" class="blog-btn is-ghost ui-btn" :disabled="!!working" @click="cleanImages">
           <component :is="working === 'images' ? LoaderCircle : Sparkles" :class="{ 'ui-spin': working === 'images' }" :size="16" aria-hidden="true" />
           <span>清理没用到的图片</span>
@@ -337,6 +360,9 @@ const canClearBackgrounds = computed(() => !!counts.value?.backgrounds)
       </p>
       <p v-if="message" class="st-msg" role="status">{{ message }}</p>
       <p v-if="error" class="ui-error" role="alert">{{ error }}</p>
+
+      <ExportBackupDialog v-if="exporting" @close="exporting = false" />
+      <ImportBackupDialog v-if="importing" @close="importing = false" @imported="refreshCounts" />
     </section>
 
     <p class="st__foot">设置只存在这台设备上。笔记本、写的页、图片也都在这台设备上。</p>
