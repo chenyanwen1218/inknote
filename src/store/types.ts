@@ -2,6 +2,7 @@
  * 本机存储的数据格式和接口。两边共用这个文件：
  * - store/db.ts 实现它（IndexedDB）
  * - sync/backup.ts 拿它导出、导入（备份到 GitHub 的私有仓库、在新设备上恢复）
+ * - lib/backup-file.ts 拿它打包、拆包（导出成一个 .inknote 文件，存在自己的设备上，断网也能用）
  *
  * 只在浏览器里用。不要在这里碰 IndexedDB 或 window。
  */
@@ -112,4 +113,11 @@ export interface StoreApi {
   snapshot(): Promise<StoreSnapshot>
   /** 用备份里的内容换掉本机现在的内容（先清空再写） */
   restore(data: StoreSnapshot): Promise<void>
+  /**
+   * 把备份里的内容加进本机，本机原来的东西一样不动（不清空、不覆盖同名的图片）。
+   * 笔记本、页按备份里原来的编号存（所以同一份备份合并两次不会变成两本），图片、背景图同一个地址只存一份。
+   * 「从备份文件导入 → 合并」用：加什么由 lib/backup-file.ts 的 planMerge 算好了再交过来。
+   * onProgress 报写到第几样；signal 取消了就停下来（已经加进来的还在）
+   */
+  addData(data: StoreSnapshot, opts?: { onProgress?: (done: number, total: number) => void; signal?: AbortSignal }): Promise<void>
 }

@@ -121,6 +121,18 @@ export function createFakeStore(data?: StoreSnapshot): StoreApi & { data: StoreS
     async restore(next: StoreSnapshot) {
       store.data = next
     },
+    /** 合并导入用：加到后面，本机已经有同一张图就不重复存 */
+    async addData(next: StoreSnapshot, opts?: { onProgress?: (done: number, total: number) => void; signal?: AbortSignal }) {
+      const images = next.images.filter((i) => !store.data.images.some((x) => x.src === i.src))
+      const backgrounds = next.backgrounds.filter((b) => !store.data.backgrounds.some((x) => x.src === b.src))
+      store.data = {
+        notebooks: [...store.data.notebooks, ...next.notebooks],
+        pages: [...store.data.pages, ...next.pages],
+        images: [...store.data.images, ...images],
+        backgrounds: [...store.data.backgrounds, ...backgrounds]
+      }
+      opts?.onProgress?.(1, 1)
+    },
     async listNotebooks() {
       return store.data.notebooks
     },
