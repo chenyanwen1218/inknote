@@ -901,6 +901,72 @@
   width: max-content;
 }
 
+/* ---------- 语音输入 ---------- */
+
+.ink-speech-row {
+  gap: 6px;
+  padding: 2px 0;
+}
+.ink-speech-btn.is-listening {
+  color: var(--blog-accent, #a43163);
+}
+/* 正在听时呼吸的红点（开了减少动态效果就不动，变成一个固定的红点） */
+.ink-speech-dot {
+  width: 8px;
+  height: 8px;
+  margin-left: 2px;
+  border-radius: 50%;
+  background: #e0357c;
+  animation: ink-speech-breathe 1.4s ease-in-out infinite;
+}
+@keyframes ink-speech-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+}
+.ink-speech-langs {
+  flex: none;
+}
+.ink-speech-langs .ink-btn--label {
+  min-width: 44px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.ink-speech-note {
+  margin: 0;
+  max-width: 330px;
+  padding: 2px 6px 4px;
+  color: var(--ink-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.ink-speech-interim {
+  margin: 0;
+  max-width: 330px;
+  padding: 2px 6px;
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  font-style: italic;
+}
+.ink-speech-error {
+  margin: 0;
+  max-width: 330px;
+  padding: 2px 6px 4px;
+  color: #c2334f;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.dark .ink-speech-error {
+  color: #ff8ba0;
+}
+
 /* ---------- 提示 ---------- */
 
 .ink-toast {

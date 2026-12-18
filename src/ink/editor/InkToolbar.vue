@@ -308,6 +308,22 @@ function openPaper(e: MouseEvent) {
         <span>{{ ui.fontLoading ? '正在下载字体…' : textFont.name }}</span>
         <component :is="icons.more" :size="12" :stroke-width="3" aria-hidden="true" />
       </button>
+      <!-- 语音输入：说话变成字。正在写文字框时接在后面，没在写就先新建一个文字框 -->
+      <button
+        v-if="ctl.speechSupported"
+        type="button"
+        class="ink-btn ink-btn--label ink-speech-btn"
+        :class="{ 'is-listening': ui.speech.listening }"
+        :aria-pressed="ui.speech.listening"
+        :title="ui.speech.listening ? '停止语音输入（Esc 也行）' : '语音输入：说话变成字，没在写就先新建一个文字框'"
+        data-ink-keep-text
+        @pointerdown.prevent
+        @mousedown.prevent
+        @click="ctl.toggleSpeech()"
+      >
+        <component :is="ui.speech.listening ? icons.micOff : icons.mic" :size="20" aria-hidden="true" />
+        <span>{{ ui.speech.listening ? '停止' : '语音' }}</span>
+      </button>
     </template>
 
     <!-- 粗细 -->

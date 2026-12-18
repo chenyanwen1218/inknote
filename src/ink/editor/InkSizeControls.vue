@@ -16,11 +16,13 @@ import {
   WIDTH_PCT_MAX,
   WIDTH_PCT_MIN
 } from './sizing'
+import { SPEECH_LANGS, SPEECH_PRIVACY } from './speech'
 import InkFontStrip from './InkFontStrip.vue'
 import InkSlider from './InkSlider.vue'
 
 const props = defineProps<{ ctl: EditorController; kind: 'image' | 'text' }>()
 const ui = props.ctl.ui
+const speech = ui.speech
 
 const image = computed(() => (ui.sel?.single?.type === 'image' ? ui.sel.single : null))
 const fontSize = computed(() => ui.text?.fontSize ?? (ui.sel?.single?.type === 'text' ? ui.sel.single.fontSize : 28))
@@ -112,5 +114,44 @@ const done = () => props.ctl.endLive()
         @end="done"
       />
     </div>
+    <!-- 语音输入：说话变成字，接在文字框的文字后面 -->
+    <p v-if="!ctl.speechSupported" class="ink-speech-note ink-speech-note--off">{{ '这个浏览器不支持语音输入（iPad 上用 Safari 可以）' }}</p>
+    <template v-else>
+      <div class="ink-menu__row ink-speech-row" role="group" aria-label="语音输入" data-ink-keep-text>
+        <button
+          type="button"
+          class="ink-btn ink-btn--menu ink-speech-btn"
+          :class="{ 'is-listening': speech.listening }"
+          :aria-pressed="speech.listening"
+          :title="speech.listening ? '停止语音输入（Esc 也行）' : '说话变成字，接在文字框的文字后面'"
+          @pointerdown.prevent
+          @mousedown.prevent
+          @click="ctl.toggleSpeech()"
+        >
+          <component :is="speech.listening ? icons.micOff : icons.mic" :size="18" aria-hidden="true" />
+          <span>{{ speech.listening ? '停止' : '语音输入' }}</span>
+          <span v-if="speech.listening" class="ink-speech-dot" aria-hidden="true" />
+        </button>
+        <div class="ink-seg ink-speech-langs" role="radiogroup" aria-label="语音输入的语言">
+          <button
+            v-for="l in SPEECH_LANGS"
+            :key="l.id"
+            type="button"
+            class="ink-btn ink-btn--label"
+            role="radio"
+            :aria-checked="ctl.settings.speechLang === l.id"
+            :title="`语音输入的语言：${l.name}`"
+            @pointerdown.prevent
+            @mousedown.prevent
+            @click="ctl.setSpeechLang(l.id)"
+          >
+            {{ l.name }}
+          </button>
+        </div>
+      </div>
+      <p class="ink-speech-note">{{ SPEECH_PRIVACY }}</p>
+      <p v-if="speech.interim" class="ink-speech-interim" aria-live="polite">{{ speech.interim }}</p>
+      <p v-if="speech.error" class="ink-speech-error" role="alert">{{ speech.error }}</p>
+    </template>
   </template>
 </template>

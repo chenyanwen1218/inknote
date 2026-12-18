@@ -6,6 +6,7 @@
 import { effectScope, reactive, watch } from 'vue'
 import type { InkFontId, PaperKind, TapeItem } from '../types'
 import { isInkFontId } from '../core/font-table'
+import { DEFAULT_SPEECH_LANG, isSpeechLang, type SpeechLang } from './speech'
 import { HIGHLIGHT_COLORS, TAPE_COLORS, cleanRecent, isHexColor, penRows, type Swatch } from './palette'
 
 export type ToolId = 'pen' | 'highlighter' | 'eraser' | 'lasso' | 'shape' | 'tape' | 'text'
@@ -105,6 +106,8 @@ function defaults() {
     tapePattern: 'stripes' as TapePattern,
     /** 新的文字框用哪个字体（上次选的） */
     font: 'sans' as InkFontId,
+    /** 语音输入用的语言（上次选的） */
+    speechLang: DEFAULT_SPEECH_LANG as SpeechLang,
     /** 最近自己调的颜色（新的在前，最多 8 个） */
     recentColors: [] as string[],
     memory,
@@ -128,6 +131,7 @@ function load(): InkSettings {
     if (raw.eraserMode === 'stroke' || raw.eraserMode === 'partial') d.eraserMode = raw.eraserMode
     if (TAPE_PATTERNS.some((p) => p.id === raw.tapePattern)) d.tapePattern = raw.tapePattern
     if (isInkFontId(raw.font)) d.font = raw.font
+    if (isSpeechLang(raw.speechLang)) d.speechLang = raw.speechLang
     d.recentColors = cleanRecent(raw.recentColors)
     if (typeof raw.fingerDraw === 'boolean') d.fingerDraw = raw.fingerDraw
     if (typeof raw.penSeen === 'boolean') d.penSeen = raw.penSeen

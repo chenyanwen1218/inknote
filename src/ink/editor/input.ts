@@ -371,6 +371,12 @@ export function onKeyDown(c: EditorController, e: KeyboardEvent, root: HTMLEleme
   if (root && target && target !== document.body && target !== document.documentElement && !root.contains(target)) return
   const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
   if (e.key === 'Escape') {
+    // 正在听语音：先停下来（文字框留着，字还接在后面）；再按一次才是写完文字框
+    if (c.ui.speech.listening) {
+      e.preventDefault()
+      c.stopSpeech()
+      return
+    }
     // 先关小的：文字框 → 小菜单 → 进行中的操作 → 选中 → 最后才关编辑器
     if (c.ui.text) {
       e.preventDefault()

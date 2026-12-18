@@ -12,6 +12,8 @@ import Highlighter from 'lucide-vue-next/dist/esm/icons/highlighter.js'
 import ImagePlus from 'lucide-vue-next/dist/esm/icons/image-plus.js'
 import Lasso from 'lucide-vue-next/dist/esm/icons/lasso.js'
 import LayoutGrid from 'lucide-vue-next/dist/esm/icons/layout-grid.js'
+import Mic from 'lucide-vue-next/dist/esm/icons/mic.js'
+import MicOff from 'lucide-vue-next/dist/esm/icons/mic-off.js'
 import Minus from 'lucide-vue-next/dist/esm/icons/minus.js'
 import Move from 'lucide-vue-next/dist/esm/icons/move.js'
 import Paintbrush from 'lucide-vue-next/dist/esm/icons/paintbrush.js'
@@ -57,7 +59,9 @@ export const icons = {
   plus: Plus,
   rotate: RotateCw,
   straight: RotateCcw,
-  ratio: Ratio
+  ratio: Ratio,
+  mic: Mic,
+  micOff: MicOff
 } satisfies Record<string, Component>
 
 export type InkIconName = keyof typeof icons

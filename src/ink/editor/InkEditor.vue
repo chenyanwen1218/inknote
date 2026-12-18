@@ -86,6 +86,7 @@ const ctl = markRaw(
       closePop()
       return true
     },
+    syncTextBox,
     resolveImage: (src) => props.resolveImage(src),
     storeImage: (blob, info) => props.storeImage(blob, info),
     link: (target) => emit('link', target)
@@ -202,6 +203,17 @@ function focusText() {
 
 function onTextInput(e: Event) {
   if (ui.text) ui.text.text = (e.target as HTMLTextAreaElement).value
+}
+
+/** 语音输入往文字框里接了新的字：textarea 的内容、光标、高度跟着变（光标放到最后，接着打接着说都在末尾） */
+function syncTextBox() {
+  const el = textarea.value
+  const t = ui.text
+  if (!el || !t) return
+  el.value = t.text
+  const end = el.value.length
+  el.setSelectionRange(end, end)
+  nextTick(fitTextHeight)
 }
 
 function onTextBlur() {

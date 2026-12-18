@@ -3,7 +3,7 @@
  * 以及什么时候重画哪一块。笔、手指、鼠标的输入在 input.ts，各个工具的操作在 ops.ts，
  * 界面（InkEditor.vue 和它的子组件）只负责按钮，按了以后调这里的方法。
  */
-import { isProxy, reactive, toRaw } from 'vue'
+import { isProxy, reactive, toRaw, watch } from 'vue'
 import type { ImageItem, InkDoc, InkFontId, InkImageResolver, InkImageStore, InkItem, Paper, TextItem } from '../types'
 import { randomInkId } from '../core/doc'
 import { loadInkImages } from '../core/export'
@@ -28,6 +28,7 @@ import {
   type ImagePresetId
 } from './sizing'
 import { prepareImage } from './image'
+import { SpeechInput, joinSpeech, speechRecognition, type SpeechLang } from './speech'
 import {
   boxFromRect,
   clipboardCount,
@@ -51,6 +52,8 @@ export interface EditorHooks {
   /** 让文字框得到焦点（要在点按的事件里同步调用，iPad 才会弹出键盘） */
   focusText(): void
   blurText(): void
+  /** 文字框的内容被程序改了（语音输入说出来的字）：把 textarea 和高度同步一下 */
+  syncTextBox(): void
   /** 关掉打开着的小菜单；关掉了返回 true */
   closePopups(): boolean
   resolveImage: InkImageResolver
@@ -166,7 +169,16 @@ export class EditorController {
     /** 正在下载的字体（字体按钮上显示「正在下载字体…」） */
     fontLoading: null as InkFontId | null,
     /** 正在拖滑块（菜单先不跟着框挪，免得滑块从手指下面跑掉） */
-    live: false
+    live: false,
+    /** 语音输入：正在听什么、要显示的提示 */
+    speech: {
+      /** 正在听 */
+      listening: false,
+      /** 还在猜的字（浅色的预览） */
+      interim: '',
+      /** 出错或者不支持时的一句话 */
+      error: ''
+    }
   })
 
   /** 换一页就加一：背景图加载回来时看看还是不是那一页 */
@@ -174,6 +186,16 @@ export class EditorController {
   /** 这一页已经说过「背景图不在这台设备上」了 */
   bgNoticed = false
   flashTimer = 0
+  /** 语音输入（第一次用时才建起来） */
+  private speechInput: SpeechInput | null = null
+  /** 这次打开编辑器说过隐私提示了 */
+  private speechNoticed = false
+  /** 文字框没了就停语音输入（commit、换页都会走这里） */
+  private stopSpeechWatch: (() => void) | null = null
+  private onPageHide = () => this.stopSpeech()
+  private onVisibility = () => {
+    if (document.visibilityState !== 'visible') this.stopSpeech()
+  }
 
   constructor(input: InkDoc, hooks: EditorHooks) {
     const doc = rawDoc(input)
@@ -182,6 +204,13 @@ export class EditorController {
     this.scene = { doc, items: doc.items, skip: new Set(), reveal: new Set(), images: this.images }
     this.ui.paper = { ...doc.paper }
     this.ui.linkCount = doc.links?.length ?? 0
+    this.stopSpeechWatch = watch(
+      () => this.ui.text,
+      (v) => {
+        // 文字框写完、被关掉了：语音输入没有地方接字，停下来
+        if (!v) this.stopSpeech()
+      }
+    )
   }
 
   /* ---------- 挂上、卸下 ---------- */
@@ -197,6 +226,9 @@ export class EditorController {
     this.fit()
     this.ensureImages()
     this.prepareFonts(fontsUsedBy(this.doc))
+    // 切到别的页面、浏览器切走：语音输入自己停下来
+    document.addEventListener('visibilitychange', this.onVisibility)
+    window.addEventListener('pagehide', this.onPageHide)
   }
 
   /**
@@ -226,6 +258,11 @@ export class EditorController {
     clearTimeout(this.toastTimer)
     clearTimeout(this.flashTimer)
     if (this.op?.kind === 'stroke') clearTimeout(this.op.holdTimer)
+    document.removeEventListener('visibilitychange', this.onVisibility)
+    window.removeEventListener('pagehide', this.onPageHide)
+    this.stopSpeechWatch?.()
+    this.stopSpeechWatch = null
+    this.stopSpeech()
     // Safari 不会马上放掉画布占的内存，把大小设成 0 它才放
     for (const c of [this.base?.canvas, this.live?.canvas]) {
       if (!c) continue
@@ -1233,6 +1270,83 @@ export class EditorController {
     }
     if (old) this.commit({ ...this.doc, items: this.doc.items.map((it) => (it === old ? item : it)) }, union(boundsFor(old), boundsFor(item)) ?? undefined)
     else this.addItems([item])
+  }
+
+  /* ---------- 语音输入 ---------- */
+
+  /** 这个浏览器支持语音输入吗（不支持就不显示按钮，只显示一句说明） */
+  get speechSupported(): boolean {
+    return typeof window !== 'undefined' && !!speechRecognition(window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown })
+  }
+
+  private speech(): SpeechInput {
+    this.speechInput ??= new SpeechInput(
+      {
+        final: (text) => {
+          const t = this.ui.text
+          if (!t) return
+          t.text = joinSpeech(t.text, text)
+          this.hooks.syncTextBox()
+        },
+        interim: (text) => {
+          this.ui.speech.interim = text
+        },
+        error: (text) => {
+          this.ui.speech.error = text
+        },
+        change: (on) => {
+          this.ui.speech.listening = on
+          if (!on) this.ui.speech.interim = ''
+        }
+      },
+      () => (typeof window === 'undefined' ? null : speechRecognition(window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown }))
+    )
+    return this.speechInput
+  }
+
+  /**
+   * 点语音按钮：正在听就停；没在听就对着文字框听。
+   * 没在写文字框时：套索选中了一个文字框就先编辑它，用文字工具就新建一个（放在屏幕中间偏上），然后开始听
+   */
+  toggleSpeech() {
+    const s = this.speech()
+    if (s.listening) {
+      s.stop()
+      return
+    }
+    if (!this.ui.text) {
+      const single = this.ui.sel?.single
+      const item = single?.type === 'text' ? (this.selectedItems().find((it): it is TextItem => it.type === 'text') ?? null) : null
+      if (item) this.startTextEdit(item)
+      else if (this.settings.tool === 'text') {
+        const vis = this.visiblePageRect()
+        this.startTextEdit(null, vis.x + vis.width * 0.2, vis.y + vis.height * 0.2)
+      } else return
+    }
+    this.ui.speech.error = ''
+    this.ui.speech.interim = ''
+    if (!this.speechNoticed) {
+      this.speechNoticed = true
+      this.toast('语音由浏览器的服务商（苹果 / 谷歌 / 微软）转成文字，只把文字写进这一页，不会保存录音', 4200)
+    }
+    s.start(this.settings.speechLang)
+  }
+
+  /** 停止听（Esc、换页、切走页面都走这里） */
+  stopSpeech() {
+    if (this.speechInput?.listening) this.speechInput.stop()
+    this.ui.speech.interim = ''
+  }
+
+  /** 换语言：正在听的话换成新的语言接着听 */
+  setSpeechLang(lang: SpeechLang) {
+    if (this.settings.speechLang === lang) return
+    this.settings.speechLang = lang
+    this.ui.speech.error = ''
+    if (this.speechInput?.listening) {
+      this.speechInput.stop()
+      this.speechInput.start(lang)
+    }
   }
 
   /* ---------- 图片 ---------- */
