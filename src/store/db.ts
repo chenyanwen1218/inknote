@@ -255,6 +255,54 @@ async function removeRow(name: StoreName, id: string): Promise<void> {
   memDeleted[name].add(id)
 }
 
+/** 一次写多行（一个事务）：比一行一行写快很多（选多页一次复制、移动时用）。写不进 IndexedDB 时全部放进内存 */
+async function writeRows(name: StoreName, rows: Row[]): Promise<void> {
+  if (!rows.length) return
+  try {
+    if (
+      await transact(name, 'readwrite', (s) => {
+        for (const r of rows) s.put(r)
+      })
+    ) {
+      for (const r of rows) {
+        const id = r[KEY_PATH[name]] as string
+        mem[name].delete(id)
+        memDeleted[name].delete(id)
+      }
+      return
+    }
+  } catch {
+    // 下面放进内存
+  }
+  fallBackToMemory()
+  for (const r of rows) mem[name].set(r[KEY_PATH[name]] as string, r)
+}
+
+/** 一次删多行（一个事务）。删不掉时全部记下来当作删了 */
+async function removeRows(name: StoreName, ids: string[]): Promise<void> {
+  if (!ids.length) return
+  try {
+    if (
+      await transact(name, 'readwrite', (s) => {
+        for (const id of ids) s.delete(id)
+      })
+    ) {
+      for (const id of ids) {
+        mem[name].delete(id)
+        memDeleted[name].delete(id)
+      }
+      return
+    }
+  } catch {
+    // 下面记下来当作删了
+  }
+  fallBackToMemory()
+  for (const id of ids) {
+    mem[name].delete(id)
+    memDeleted[name].add(id)
+  }
+}
+
 async function clearStore(name: StoreName): Promise<void> {
   mem[name].clear()
   memDeleted[name].clear()
@@ -546,6 +594,83 @@ export const store: StoreApi = {
     await writeRow(NOTEBOOKS, { ...target, pageOrder, updated: nowMs() } as unknown as Row)
     notify()
     return clone(moved)
+  },
+
+  /* ---- 一次处理多页：选多页时用。先整批读齐、检查过再动手，写在一个事务里，只通知界面一次 ---- */
+
+  async copyPages(pageIds, toNotebookId): Promise<PageRecord[]> {
+    const ids = [...new Set(pageIds)]
+    if (!ids.length) return []
+    const target = await notebookOfPage(toNotebookId)
+    if (!target) throw new Error('要复制到的那本笔记本已经不在了。')
+    // 先都读出来：有一页不在了就整批不做，不会复制了一半
+    const rows: PageRecord[] = []
+    for (const id of ids) {
+      const row = (await readOne(PAGES, id)) as unknown as PageRecord | undefined
+      if (!row) throw new Error('有页已经不在了（可能刚删掉），这次什么都没复制。')
+      rows.push(row)
+    }
+    const t = nowMs()
+    // 图片和 PDF 背景图引用同一份，不复制文件；原来的页不动
+    const made: PageRecord[] = rows.map((row) => ({ id: randomInkId(), notebookId: target.id, doc: clone(row.doc), updated: row.updated || t }))
+    await writeRows(PAGES, made as unknown as Row[])
+    const pageOrder = [...target.pageOrder]
+    for (const p of made) if (!pageOrder.includes(p.id)) pageOrder.push(p.id)
+    await writeRow(NOTEBOOKS, { ...target, pageOrder, updated: t } as unknown as Row)
+    notify()
+    return made.map((p) => clone(p))
+  },
+
+  async movePages(pageIds, toNotebookId): Promise<PageRecord[]> {
+    const ids = [...new Set(pageIds)]
+    if (!ids.length) return []
+    const target = await notebookOfPage(toNotebookId)
+    if (!target) throw new Error('要移到的那本笔记本已经不在了。')
+    const rows: PageRecord[] = []
+    for (const id of ids) {
+      const row = (await readOne(PAGES, id)) as unknown as PageRecord | undefined
+      if (!row) throw new Error('有页已经不在了（可能刚删掉），这次什么都没移。')
+      if (row.notebookId === toNotebookId) throw new Error('要移的页就在那本笔记本里，不用移。')
+      rows.push(row)
+    }
+    const moved: PageRecord[] = rows.map((row) => ({ ...row, notebookId: target.id }))
+    await writeRows(PAGES, moved as unknown as Row[])
+    const t = nowMs()
+    const idSet = new Set(ids)
+    // 从原来那本的顺序里拿掉（页记在哪本就从哪本拿），加到目标的最后；两本的「更新于」都跟着变
+    for (const from of new Set(rows.map((r) => r.notebookId))) {
+      const source = await notebookOfPage(from)
+      if (source) await writeRow(NOTEBOOKS, { ...source, pageOrder: source.pageOrder.filter((x) => !idSet.has(x)), updated: t } as unknown as Row)
+    }
+    const pageOrder = [...target.pageOrder]
+    for (const id of ids) if (!pageOrder.includes(id)) pageOrder.push(id)
+    await writeRow(NOTEBOOKS, { ...target, pageOrder, updated: t } as unknown as Row)
+    notify()
+    return moved.map((p) => clone(p))
+  },
+
+  async deletePages(pageIds): Promise<void> {
+    const ids = [...new Set(pageIds)]
+    if (!ids.length) return
+    // 已经不在的页跳过（删除不怕重复），其余照删
+    const rows: PageRecord[] = []
+    for (const id of ids) {
+      const row = (await readOne(PAGES, id)) as unknown as PageRecord | undefined
+      if (row) rows.push(row)
+    }
+    await removeRows(PAGES, ids)
+    const t = nowMs()
+    const idSet = new Set(ids)
+    for (const from of new Set(rows.map((r) => r.notebookId))) {
+      const notebook = await notebookOfPage(from)
+      if (notebook && notebook.pageOrder.some((x) => idSet.has(x))) {
+        await writeRow(NOTEBOOKS, { ...notebook, pageOrder: notebook.pageOrder.filter((x) => !idSet.has(x)), updated: t } as unknown as Row)
+      }
+    }
+    // 没人用的图片、背景图清理一次就好（不是每页清一次）
+    await cleanupBackgrounds(rows.map((r) => backgroundOfDoc(r.doc)))
+    await store.cleanupImages()
+    notify()
   },
 
   async putImage(src, blob, meta): Promise<void> {

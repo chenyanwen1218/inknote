@@ -1,15 +1,17 @@
 /*
  * 页面的小缩略图：页面目录和画板里的页面列表都用它。
- * 一页只画一次（按页 id + 最后修改时间缓存），一张一张排队画，iPad 上不会同时开很多画布。
+ * 一页只画一次（按页 id + 最后修改时间缓存），最多两张同时画（lib/limiter.ts），iPad 上不会一次开很多画布。
  */
 import type { InkDoc } from '@/ink/types'
 import { pageThumb } from '@/lib/page-assets'
+import { createLimiter } from '@/lib/limiter'
 import type { PageRecord } from '@/store/types'
 import { resolveImage } from '@/store/state'
 
 const cache = new Map<string, string>()
 const pending = new Map<string, Promise<string>>()
-let queue: Promise<unknown> = Promise.resolve()
+/** 同时最多画两张（一张一张画太慢，100 页的目录要等很久；全放开又会卡） */
+const limit = createLimiter(2)
 
 export function thumbKey(page: Pick<PageRecord, 'id' | 'updated'>): string {
   return `${page.id}:${page.updated}`
@@ -32,7 +34,7 @@ export function loadThumb(page: PageRecord): Promise<string> {
   if (hit) return Promise.resolve(hit)
   const running = pending.get(key)
   if (running) return running
-  const job = queue.then(async () => {
+  const job = limit(async () => {
     const again = cache.get(key)
     if (again) return again
     const blob = await pageThumb(page.doc as InkDoc, resolveImage)
@@ -41,7 +43,6 @@ export function loadThumb(page: PageRecord): Promise<string> {
     return url
   })
   pending.set(key, job)
-  queue = job.catch(() => undefined)
   return job.finally(() => pending.delete(key))
 }
 

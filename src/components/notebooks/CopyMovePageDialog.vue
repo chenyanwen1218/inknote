@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /*
- * 「复制这一页」和「移到别的本」共用的弹窗：列出笔记本，点一本就做，不用再确认一次。
- * 复制：所有的本都能选（这一页所在的那本标「这本」），复制出来的一页加在目标的最后，原来那一页不动；
- * 移动：只列别的本（同一本里挪位置用页下面的「往前挪 / 往后挪」），这一页从这本拿掉。
+ * 「复制这一页 / 这 N 页」和「移到别的本」共用的弹窗：列出笔记本，点一本就做，不用再确认一次。
+ * 复制：所有的本都能选（这些页所在的那本标「这本」），复制出来的页加在目标的最后，原来的页不动；
+ * 移动：只列别的本（同一本里挪位置用页下面的「往前挪 / 往后挪」），这些页从这本拿掉。
  * 图片和 PDF 背景图两边引用同一份，不复制文件。
+ * 一页（每页工具里的按钮）和选多页（底部操作条）走的是同一个弹窗、同一套批量方法，只是文案不一样。
  */
 import { computed, onMounted, ref } from 'vue'
 import LoaderCircle from 'lucide-vue-next/dist/esm/icons/loader-circle.js'
@@ -16,20 +17,25 @@ import '@/styles/ui.css'
 const props = defineProps<{
   /** 复制还是移动 */
   mode: 'copy' | 'move'
-  /** 这一页现在在哪本 */
+  /** 这些页现在在哪本 */
   notebook: Notebook
-  page: PageRecord
-  /** 这一页在这本里是第几页（说明文字里用） */
-  n: number
+  /** 要处理的页（一页或选了多页），按笔记本里的顺序 */
+  pages: PageRecord[]
+  /** 只有一页时它是第几页（说明文字里用） */
+  n?: number
 }>()
 const emit = defineEmits<{
   close: []
-  /** 做好了。notebook 是放进去的那本；复制时 page 是新出来的一页 */
-  done: [result: { mode: 'copy' | 'move'; notebook: Notebook; page: PageRecord }]
+  /** 做好了。notebook 是放进去的那本；pages 是复制 / 移动好了的页 */
+  done: [result: { mode: 'copy' | 'move'; notebook: Notebook; pages: PageRecord[] }]
 }>()
 
 const copying = computed(() => props.mode === 'copy')
-const title = computed(() => (copying.value ? '复制这一页' : '移到别的本'))
+const many = computed(() => props.pages.length > 1)
+const title = computed(() => {
+  if (copying.value) return many.value ? `复制这 ${props.pages.length} 页` : '复制这一页'
+  return many.value ? `移动这 ${props.pages.length} 页` : '移到别的本'
+})
 const targets = computed(() => (copying.value ? allNotebooks.value : allNotebooks.value.filter((nb) => nb.id !== props.notebook.id)))
 
 const working = ref(false)
@@ -46,8 +52,9 @@ async function pick(target: Notebook) {
   busyId.value = target.id
   error.value = ''
   try {
-    const page = copying.value ? await store.copyPage(props.page.id, target.id) : await store.movePage(props.page.id, target.id)
-    emit('done', { mode: props.mode, notebook: target, page })
+    const ids = props.pages.map((p) => p.id)
+    const pages = copying.value ? await store.copyPages(ids, target.id) : await store.movePages(ids, target.id)
+    emit('done', { mode: props.mode, notebook: target, pages })
     emit('close')
   } catch (e) {
     error.value = errorText(e)
@@ -60,8 +67,14 @@ async function pick(target: Notebook) {
 <template>
   <UiDialog :title="title" :busy="working" @close="emit('close')">
     <p class="ui-text">
-      <template v-if="copying">把第 {{ n }} 页复制一份，放进哪本笔记本？复制出来的一页加在那本的最后，这一页不动。</template>
-      <template v-else>把第 {{ n }} 页移到哪本笔记本？这一页会从「{{ notebook.title }}」拿掉，加在那本的最后。</template>
+      <template v-if="copying">
+        <template v-if="many">把这 {{ pages.length }} 页各复制一份，放进哪本笔记本？复制出来的页按原来的顺序加在那本的最后，原来的页不动。</template>
+        <template v-else>把第 {{ n }} 页复制一份，放进哪本笔记本？复制出来的一页加在那本的最后，这一页不动。</template>
+      </template>
+      <template v-else>
+        <template v-if="many">把这 {{ pages.length }} 页移到哪本笔记本？它们会从「{{ notebook.title }}」拿掉，按原来的顺序加在那本的最后。</template>
+        <template v-else>把第 {{ n }} 页移到哪本笔记本？这一页会从「{{ notebook.title }}」拿掉，加在那本的最后。</template>
+      </template>
     </p>
     <ul class="cmp-list">
       <li v-for="nb in targets" :key="nb.id">

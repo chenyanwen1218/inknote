@@ -96,9 +96,10 @@ export interface PageAssets {
 
 /**
  * 把一页画成 svg、preview、thumb 三个地址。release() 收回 svg 和 preview。
- * iPad 上一次只画一页：画布画完马上释放（core/export.ts 里已经做了）
+ * iPad 上一次只画一页：画布画完马上释放（core/export.ts 里已经做了）。
+ * wantThumb=false 时不画缩略图（thumb 是 ''）：重新画一页时缩略图早就有了，不用再画一遍
  */
-export async function renderPageAssets(doc: InkDoc, resolve: InkImageResolver, title?: string): Promise<PageAssets> {
+export async function renderPageAssets(doc: InkDoc, resolve: InkImageResolver, title?: string, wantThumb = true): Promise<PageAssets> {
   const urls: string[] = []
   const keep = (blob: Blob) => {
     const u = URL.createObjectURL(blob)
@@ -112,7 +113,7 @@ export async function renderPageAssets(doc: InkDoc, resolve: InkImageResolver, t
   try {
     // 先画位图（快，先看到东西），再做 SVG（清楚，胶带能点）
     const preview = keep(await pagePreview(doc, resolve))
-    const thumb = URL.createObjectURL(await pageThumb(doc, resolve))
+    const thumb = wantThumb ? URL.createObjectURL(await pageThumb(doc, resolve)) : ''
     const svg = svgUrl(await pageSvg(doc, resolve, title))
     urls.push(svg)
     return { svg, preview, thumb, release }

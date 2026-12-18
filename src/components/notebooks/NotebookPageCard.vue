@@ -1,11 +1,16 @@
 <script setup lang="ts">
 /*
  * 一本笔记本里的一页：上面是这一页的样子（InkViewer：胶带点一下揭开，能放大看，页签点一下跳页），
- * 下面是「第 N 页」、背景图在不在，和这一页的工具（写这一页、往前挪、往后挪、
+ * 下面是「第 N 页」、背景图在不在，和这一页的工具（写这一页、选这一页、往前挪、往后挪、
  * 复制这一页 / 移到别的本、删掉这一页）。
- * 滚到附近才把这一页画出来（一页画一张位图、一份 SVG，iPad 上不会一次画很多页）。
+ * 「选这一页」进入选多页模式（弹窗、操作条在 NotebookView 里），这时点这一页是选中 / 取消选中。
+ *
+ * 一本 100 页的笔记本要顺，这里做了三件事：
+ * - 滚到附近才画（整个笔记本共用一个观察器，不是一页一个），同时最多画两页（lib/limiter.ts）；
+ * - 画好以后滚远了（2400 像素以外）把 SVG 和位图收掉，滚回来再画——100 页都一直留着很占内存；
+ * - 不在屏幕上的页浏览器不排版不画（content-visibility: auto），只按大概高度占位。
  */
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ArrowUp from 'lucide-vue-next/dist/esm/icons/arrow-up.js'
 import ArrowDown from 'lucide-vue-next/dist/esm/icons/arrow-down.js'
 import Copy from 'lucide-vue-next/dist/esm/icons/copy.js'
@@ -15,16 +20,23 @@ import Trash2 from 'lucide-vue-next/dist/esm/icons/trash-2.js'
 import HardDrive from 'lucide-vue-next/dist/esm/icons/hard-drive.js'
 import ImageOff from 'lucide-vue-next/dist/esm/icons/image-off.js'
 import LoaderCircle from 'lucide-vue-next/dist/esm/icons/loader-circle.js'
+import Check from 'lucide-vue-next/dist/esm/icons/check.js'
+import SquareCheck from 'lucide-vue-next/dist/esm/icons/square-check.js'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import { showDate } from '@/lib/notebook'
 import { renderPageAssets } from '@/lib/page-assets'
+import { createLimiter } from '@/lib/limiter'
+import { watchFar } from '@/lib/near-screen'
 import { backgroundHere, resolveImage } from '@/store/state'
 import type { PageRecord } from '@/store/types'
-import { keepThumb } from './thumbs'
+import { cachedThumb, keepThumb } from './thumbs'
 import '@/styles/ui.css'
 
 // 看手写页的组件只在笔记本页面上用到，单独下载
 const InkViewer = defineAsyncComponent(() => import('@/ink/viewer/InkViewer.vue'))
+
+/** 整个笔记本页面共用：同时最多画两页（快速滚动时一次画太多页会把 iPad 卡住） */
+const limitDraw = createLimiter(2)
 
 const props = defineProps<{
   page: PageRecord
@@ -34,6 +46,10 @@ const props = defineProps<{
   notebookTitle: string
   /** 页 id → 第几页（页签上的说明用） */
   numbers: Record<string, number>
+  /** 在选多页模式里 */
+  selecting?: boolean
+  /** 选多页模式里这一页选中了 */
+  selected?: boolean
 }>()
 const emit = defineEmits<{
   write: []
@@ -43,6 +59,10 @@ const emit = defineEmits<{
   /** 移到别的本（问移到哪本，弹窗在 NotebookView 里） */
   'move-to': []
   remove: []
+  /** 「选这一页」：进入选多页模式并选中这一页 */
+  select: []
+  /** 选多页模式里点了这一页：选中 / 取消选中 */
+  pick: []
   link: [target: { page?: string; url?: string }]
   'restore-background': []
 }>()
@@ -82,15 +102,21 @@ const drawing = ref(false)
 let release: (() => void) | null = null
 let started = false
 let disposed = false
+/** 收起来一次加一：还在排队 / 正在画的任务画完发现对不上，就把画出来的直接丢掉 */
+let gen = 0
 
 async function draw() {
   if (started || disposed) return
   started = true
+  const my = gen
   drawing.value = true
   error.value = ''
   try {
-    const assets = await renderPageAssets(doc.value, resolveImage, alt.value)
-    if (disposed) {
+    // 缩略图已经画过（第一次画这一页时顺手存的，或者目录里画的）就不用再画一遍
+    const wantThumb = !cachedThumb(props.page)
+    const assets = await limitDraw(() => (disposed || my !== gen ? null : renderPageAssets(doc.value, resolveImage, alt.value, wantThumb)))
+    if (!assets) return
+    if (disposed || my !== gen) {
       URL.revokeObjectURL(assets.thumb)
       assets.release()
       return
@@ -98,12 +124,25 @@ async function draw() {
     release = assets.release
     svg.value = assets.svg
     preview.value = assets.preview
-    keepThumb(props.page, assets.thumb)
+    if (assets.thumb) keepThumb(props.page, assets.thumb)
   } catch {
-    error.value = '这一页没画出来，点「写这一页」还能打开。'
+    if (my === gen) error.value = '这一页没画出来，点「写这一页」还能打开。'
   } finally {
-    drawing.value = false
+    if (my === gen) drawing.value = false
   }
+}
+
+/** 滚远了：把 SVG 和位图收掉（缩略图留着），滚回来再画 */
+function tuckAway() {
+  if (!started && !svg.value) return
+  gen++
+  release?.()
+  release = null
+  svg.value = ''
+  preview.value = ''
+  started = false
+  drawing.value = false
+  error.value = ''
 }
 
 // 这一页改过（写完关掉画板）：重新画一遍
@@ -111,36 +150,24 @@ watch(
   () => props.page.updated,
   () => {
     if (!started) return
-    release?.()
-    release = null
-    svg.value = ''
-    preview.value = ''
-    started = false
+    tuckAway()
     void draw()
   }
 )
 
-let observer: IntersectionObserver | null = null
+let stopFar: (() => void) | null = null
 onMounted(() => {
-  if (typeof IntersectionObserver === 'undefined' || !host.value) {
-    void draw()
-    return
-  }
-  observer = new IntersectionObserver(
-    (entries) => {
-      if (!entries.some((e) => e.isIntersecting)) return
-      observer?.disconnect()
-      observer = null
-      void draw()
-    },
-    { rootMargin: '600px 0px' }
-  )
-  observer.observe(host.value)
+  if (!host.value) return
+  // 滚到离屏幕 2400 像素以内开始画（没画过的、收起来了的），比这更远就收起来
+  stopFar = watchFar(host.value, (near) => {
+    if (near) void draw()
+    else tuckAway()
+  })
 })
 
 onBeforeUnmount(() => {
   disposed = true
-  observer?.disconnect()
+  stopFar?.()
   release?.()
 })
 
@@ -150,13 +177,26 @@ const confirming = ref(false)
 </script>
 
 <template>
-  <li :id="`page-${n}`" class="nb-page" :class="{ 'is-wide': wide }" :data-n="n" tabindex="-1" :aria-label="`第 ${n} 页`">
+  <li
+    :id="`page-${n}`"
+    class="nb-page"
+    :class="{ 'is-wide': wide, 'is-selecting': selecting, 'is-selected': selected }"
+    :data-n="n"
+    tabindex="-1"
+    :aria-label="`第 ${n} 页`"
+  >
     <div ref="host" class="nb-page__sheet" :style="{ aspectRatio: ratio }">
       <InkViewer v-if="svg && preview" :svg="svg" :preview="preview" :width="doc.width" :height="doc.height" :alt="alt" :links="links" @link="emit('link', $event)" />
       <p v-else class="nb-page__wait">
         <LoaderCircle v-if="drawing" class="ui-spin" :size="20" aria-hidden="true" />
         <span>{{ error || (drawing ? '正在画这一页…' : '') }}</span>
       </p>
+      <!-- 选多页模式：整页盖一层，点一下选中 / 取消选中（这时胶带、页签不响应） -->
+      <button v-if="selecting" type="button" class="nb-page__pick" :aria-pressed="selected ? 'true' : 'false'" :aria-label="selected ? `取消选第 ${n} 页` : `选第 ${n} 页`" @click="emit('pick')">
+        <span class="nb-page__check" :class="{ 'is-on': selected }" aria-hidden="true">
+          <Check v-if="selected" :size="16" />
+        </span>
+      </button>
     </div>
 
     <div class="nb-page__foot">
@@ -172,10 +212,14 @@ const confirming = ref(false)
         <button type="button" class="ui-link-btn" @click="emit('restore-background')">重新导入 PDF 补上背景</button>
       </div>
 
-      <div class="nb-tools">
+      <div v-if="!selecting" class="nb-tools">
         <button type="button" class="blog-btn ui-btn nb-tools__write" @click="emit('write')">
           <PenLine :size="16" aria-hidden="true" />
           <span>写这一页</span>
+        </button>
+        <button type="button" class="blog-btn is-ghost ui-btn nb-tools__act" :aria-label="`选第 ${n} 页，可以一次处理多页`" @click="emit('select')">
+          <SquareCheck :size="16" aria-hidden="true" />
+          <span>选这一页</span>
         </button>
         <button type="button" class="ui-icon-btn" :disabled="n <= 1" :aria-label="`把第 ${n} 页往前挪`" title="往前挪" @click="emit('move', -1)">
           <ArrowUp :size="18" aria-hidden="true" />
@@ -216,9 +260,13 @@ const confirming = ref(false)
   max-width: 760px;
   margin: 0 auto;
   scroll-margin-top: calc(var(--blog-nav-h) + 16px);
+  /* 不在屏幕上的页浏览器不排版不画，按大概高度占位（画过一次以后记住实际高度）；跳转、找一页照样准 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1120px;
 }
 .nb-page.is-wide {
   max-width: 100%;
+  contain-intrinsic-size: auto 620px;
 }
 .nb-page:focus {
   outline: none;
@@ -250,6 +298,53 @@ const confirming = ref(false)
   font-size: 14px;
   color: #9a8590;
 }
+
+/* ---------- 选多页模式 ---------- */
+.nb-page__pick {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: 6px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.nb-page__pick:hover {
+  background: color-mix(in srgb, var(--blog-accent) 5%, transparent);
+}
+.nb-page__pick:focus-visible {
+  outline: 2px solid var(--blog-accent);
+  outline-offset: -2px;
+}
+/* 左上角的勾：没选是空心圈，选了是实心勾 */
+.nb-page__check {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 2px solid var(--blog-border-strong);
+  border-radius: 50%;
+  background: var(--blog-card);
+  color: transparent;
+  box-shadow: 0 1px 4px var(--blog-shadow-color);
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+.nb-page__check.is-on {
+  border-color: var(--blog-accent);
+  background: var(--blog-accent);
+  color: var(--blog-on-accent);
+}
+/* 选中：一圈明显的粉色框 */
+.nb-page.is-selected .nb-page__sheet {
+  box-shadow: 0 0 0 3px var(--blog-accent), 0 12px 28px var(--blog-shadow-color);
+}
+.nb-page.is-selected .nb-page__n {
+  color: var(--blog-accent);
+}
+
 .nb-page__foot {
   display: flex;
   flex-wrap: wrap;
@@ -321,6 +416,16 @@ const confirming = ref(false)
     width: 100%;
     justify-content: flex-end;
     margin-left: 0;
+  }
+  .nb-page__check {
+    top: 8px;
+    left: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nb-page__check {
+    transition: none;
   }
 }
 </style>

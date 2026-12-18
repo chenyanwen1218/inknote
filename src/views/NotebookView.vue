@@ -4,8 +4,10 @@
  * 旁边（手机和平板上是上面）是页面目录，点缩略图跳到那一页。
  * 多了以后顶上有个搜索框：按页码（12、第12页）、日期（2026-12、12-07、今天、昨天）、
  * 文字框里打的字找一页（手写笔迹搜不了）；旁边还有「跳到第几页」，比在目录里翻快。
- * 每一页有「写这一页」「往前挪 / 往后挪」「复制这一页 / 移到别的本」「删掉这一页」；上面有「加一页」「导入 PDF」「导出 PDF」「改信息」「删除笔记本」。
- * 复制 / 移动到别的本时弹窗问放进哪本（CopyMovePageDialog），图片和背景图两边引用同一份。
+ * 每一页有「写这一页」「选这一页」「往前挪 / 往后挪」「复制这一页 / 移到别的本」「删掉这一页」；上面有「加一页」「导入 PDF」「导出 PDF」「改信息」「删除笔记本」。
+ * 「选多页」进入选页模式（每页工具里的「选这一页」也行）：点页选中 / 取消选中，底下浮出一条操作条，
+ * 选中的页一起复制 / 移到别的本（弹窗还是 CopyMovePageDialog，走 store 的批量方法）、一起删掉（问一次）。
+ * 复制 / 移动时弹窗问放进哪本，图片和背景图两边引用同一份。
  * 数据都存在本机（store/db.ts），写完自动存，没有「发布」这一步。
  */
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -20,7 +22,11 @@ import PenLine from 'lucide-vue-next/dist/esm/icons/pen-line.js'
 import LoaderCircle from 'lucide-vue-next/dist/esm/icons/loader-circle.js'
 import Search from 'lucide-vue-next/dist/esm/icons/search.js'
 import X from 'lucide-vue-next/dist/esm/icons/x.js'
+import Copy from 'lucide-vue-next/dist/esm/icons/copy.js'
+import FolderInput from 'lucide-vue-next/dist/esm/icons/folder-input.js'
+import ListChecks from 'lucide-vue-next/dist/esm/icons/list-checks.js'
 import CardHead from '@/components/ui/CardHead.vue'
+import UiDialog from '@/components/ui/UiDialog.vue'
 import { showToast } from '@/components/ui/toast'
 import NotebookPageCard from '@/components/notebooks/NotebookPageCard.vue'
 import PageThumb from '@/components/notebooks/PageThumb.vue'
@@ -49,6 +55,13 @@ const numbers = computed(() => Object.fromEntries(list.value.map((p, i) => [p.id
 const created = computed(() => showDate(notebook.value?.created ?? 0))
 const updated = computed(() => showDate(notebook.value?.updated ?? 0))
 const ready = computed(() => notebooksReady.value && (notebook.value === null || pagesReady.value))
+
+/** 一共多少笔（笔迹；图片、文字框不算）：100 页也就是数一遍内存里已有的东西 */
+const strokes = computed(() => list.value.reduce((sum, p) => sum + p.doc.items.filter((it) => it.type === 'stroke').length, 0))
+const metaText = computed(() => {
+  if (!list.value.length) return '0 页'
+  return strokes.value ? `${list.value.length} 页 · ${strokes.value} 笔` : `${list.value.length} 页`
+})
 
 /* ---------- 读数据 ---------- */
 
@@ -81,6 +94,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   stop()
   clearTimeout(refreshTimer)
+  clearTimeout(alignTimer)
 })
 watch(slug, async () => {
   await reload()
@@ -158,10 +172,57 @@ async function removePage(page: PageRecord) {
   }
 }
 
-/* ---------- 复制这一页 / 移到别的本 ---------- */
+/* ---------- 选多页 ---------- */
 
-/** 弹窗开着时在处理的那一页；没开是 null */
-const transferring = ref<{ page: PageRecord; mode: 'copy' | 'move' } | null>(null)
+/*
+ * 选页模式：顶上的「选多页」或者某一页工具里的「选这一页」进来。
+ * 这时点页是选中 / 取消选中（每页的工具先收起来），底下浮出操作条：
+ * 复制到… / 移到…（弹窗和单页共用，走批量方法）、删掉（问一次）、取消。Esc 也能退出。
+ */
+const selecting = ref(false)
+const picked = ref<ReadonlySet<string>>(new Set())
+
+function startSelect(id = '') {
+  selecting.value = true
+  picked.value = id ? new Set([id]) : new Set()
+}
+
+function togglePick(id: string) {
+  const next = new Set(picked.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  picked.value = next
+}
+
+function exitSelect() {
+  selecting.value = false
+  picked.value = new Set()
+}
+
+/** 选中的页，按笔记本里的顺序（复制、移动、删除都按这个顺序做） */
+const pickedPages = computed(() => list.value.filter((p) => picked.value.has(p.id)))
+
+// 选中的页在别处被删掉了（另一个标签页、备份恢复）：从选中里拿掉
+watch(list, (now) => {
+  if (!picked.value.size) return
+  const ids = new Set(now.map((p) => p.id))
+  const next = new Set([...picked.value].filter((id) => ids.has(id)))
+  if (next.size !== picked.value.size) picked.value = next
+})
+
+function onKey(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || !selecting.value) return
+  // 弹窗开着时 Esc 是关弹窗（弹窗自己接住了），不退选页模式
+  if (bulkDeleting.value || transferring.value) return
+  exitSelect()
+}
+onMounted(() => window.addEventListener('keydown', onKey))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+
+/* ---------- 复制 / 移到别的本（一页或选了多页，共用一个弹窗） ---------- */
+
+/** 弹窗开着时在处理的页（一页或多页）；没开是 null */
+const transferring = ref<{ pages: PageRecord[]; mode: 'copy' | 'move' } | null>(null)
 
 function askTransfer(page: PageRecord, mode: 'copy' | 'move') {
   // 只有一本笔记本时没有别的本可以移
@@ -169,20 +230,56 @@ function askTransfer(page: PageRecord, mode: 'copy' | 'move') {
     showToast('只有一本笔记本，先建一本再移。')
     return
   }
-  transferring.value = { page, mode }
+  transferring.value = { pages: [page], mode }
 }
 
-async function onTransferred({ mode, notebook: target, page: moved }: { mode: 'copy' | 'move'; notebook: Notebook; page: PageRecord }) {
+/** 操作条上的「复制到…」「移到…」：选中的页按笔记本里的顺序一起处理 */
+function askBulk(mode: 'copy' | 'move') {
+  const pages = pickedPages.value
+  if (!pages.length) return
+  if (mode === 'move' && notebooks.value.length < 2) {
+    showToast('只有一本笔记本，先建一本再移。')
+    return
+  }
+  transferring.value = { pages, mode }
+}
+
+async function onTransferred({ mode, notebook: target, pages: moved }: { mode: 'copy' | 'move'; notebook: Notebook; pages: PageRecord[] }) {
   transferring.value = null
-  showToast(mode === 'copy' ? `复制好了，在《${target.title}》的最后。` : `移到《${target.title}》了。`)
+  const count = moved.length
+  if (count > 1) {
+    showToast(mode === 'copy' ? `复制好了，${count} 页在《${target.title}》的最后。` : `移到《${target.title}》了，${count} 页。`)
+    exitSelect()
+  } else {
+    showToast(mode === 'copy' ? `复制好了，在《${target.title}》的最后。` : `移到《${target.title}》了。`)
+  }
   // 页变了：笔记本列表（页数、更新时间）、这本里的页重新读，目录、找一页、页码都跟着对
   await refreshNotebooks()
   await reload()
   await nextTick()
-  // 复制到同一本时，直接滚到新出来的一页
+  // 复制到同一本时，直接滚到新出来的第一页
   if (mode === 'copy' && target.id === notebook.value?.id) {
-    const n = numbers.value[moved.id]
+    const n = numbers.value[moved[0]?.id]
     if (n) scrollToPage(n)
+  }
+}
+
+/* ---------- 删掉选中的页（问一次） ---------- */
+
+const bulkDeleting = ref(false)
+
+async function removePicked() {
+  const pages = pickedPages.value
+  bulkDeleting.value = false
+  if (!pages.length) return
+  try {
+    await store.deletePages(pages.map((p) => p.id))
+    for (const p of pages) forgetThumb(p.id)
+    exitSelect()
+    await reload()
+    showToast(`${pages.length} 页删掉了。`)
+  } catch (e) {
+    showToast(errorText(e), true)
   }
 }
 
@@ -219,11 +316,25 @@ const rail = ref<HTMLElement | null>(null)
 const pageList = ref<HTMLElement | null>(null)
 let observer: IntersectionObserver | null = null
 
+let alignTimer: ReturnType<typeof setTimeout> | undefined
+
 function scrollToPage(n: number) {
   const el = document.getElementById(`page-${n}`)
   if (!el) return
-  el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' })
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+  // 离得远（超过一屏半）就直接过去：100 页的本平滑滚很久，而且不在屏幕上的页边滚边渲染、高度一点点变，位置会漂
+  const far = Math.abs(el.getBoundingClientRect().top) > window.innerHeight * 1.5
+  el.scrollIntoView({ behavior: reduce || far ? 'auto' : 'smooth', block: 'start' })
   current.value = n
+  // 滚完再对一次位置：半路渲染出来的页高度和占位的不一样，可能把目标顶走了一点
+  clearTimeout(alignTimer)
+  alignTimer = setTimeout(
+    () => {
+      const b = el.getBoundingClientRect()
+      if (b.top < -8 || b.top > window.innerHeight / 2) el.scrollIntoView({ behavior: 'auto', block: 'start' })
+    },
+    far || reduce ? 350 : 900
+  )
   // 读屏软件和键盘：焦点移到那一页上
   el.focus({ preventScroll: true })
 }
@@ -311,6 +422,8 @@ function doJump() {
     return
   }
   jumpText.value = ''
+  // 焦点离开输入框（手机上软键盘跟着收起），交给那一页（scrollToPage 里）
+  ;(document.activeElement as HTMLElement | null)?.blur?.()
   scrollToPage(n)
 }
 
@@ -335,9 +448,9 @@ async function afterImport(pageId: string) {
 </script>
 
 <template>
-  <section class="blog-card nb-view">
+  <section class="blog-card nb-view" :class="{ 'is-selecting': selecting }">
     <template v-if="notebook">
-      <CardHead :icon="NotebookPen" :title="notebook.title" :meta="`${list.length} 页`">
+      <CardHead :icon="NotebookPen" :title="notebook.title" :meta="metaText">
         <template #end>
           <a class="nb-back" href="#/">
             <ArrowLeft :size="16" aria-hidden="true" />
@@ -368,6 +481,10 @@ async function afterImport(pageId: string) {
         <button type="button" class="blog-btn is-ghost ui-btn" :disabled="!list.length" @click="exporting = true">
           <FileDown :size="16" aria-hidden="true" />
           <span>导出 PDF</span>
+        </button>
+        <button v-if="list.length > 1" type="button" class="blog-btn is-ghost ui-btn" :aria-pressed="selecting ? 'true' : 'false'" @click="selecting ? exitSelect() : startSelect()">
+          <ListChecks :size="16" aria-hidden="true" />
+          <span>{{ selecting ? '不选了' : '选多页' }}</span>
         </button>
         <button type="button" class="blog-btn is-ghost ui-btn" @click="editing = true">
           <Settings2 :size="16" aria-hidden="true" />
@@ -463,11 +580,15 @@ async function afterImport(pageId: string) {
             :total="list.length"
             :notebook-title="notebook.title"
             :numbers="numbers"
+            :selecting="selecting"
+            :selected="picked.has(p.id)"
             @write="openEditor(p.id)"
             @move="(dir) => move(p, dir)"
             @copy="askTransfer(p, 'copy')"
             @move-to="askTransfer(p, 'move')"
             @remove="removePage(p)"
+            @select="startSelect(p.id)"
+            @pick="togglePick(p.id)"
             @link="onLink"
             @restore-background="restoring = true"
           />
@@ -488,15 +609,43 @@ async function afterImport(pageId: string) {
       <ImportPdfDialog v-if="importing" :notebook="notebook" :pages="list" @imported="afterImport" @close="importing = false" />
       <ImportPdfDialog v-if="restoring" restore :notebook="notebook" :pages="list" @close="restoring = false" />
       <ExportPdfDialog v-if="exporting" :notebook="notebook" :pages="list" @close="exporting = false" />
+      <!-- 选多页时底部浮出的操作条：电脑居中一条，手机贴底铺开；挡住的地方在页列表底下留了空 -->
+      <div v-if="selecting" class="nb-bulk" role="toolbar" aria-label="选中的页一起处理">
+        <span class="nb-bulk__count" role="status">已选 {{ picked.size }} 页</span>
+        <button type="button" class="blog-btn is-ghost ui-btn" :disabled="!picked.size || !!transferring || bulkDeleting" @click="askBulk('copy')">
+          <Copy :size="16" aria-hidden="true" />
+          <span>复制到…</span>
+        </button>
+        <button type="button" class="blog-btn is-ghost ui-btn" :disabled="!picked.size || !!transferring || bulkDeleting" @click="askBulk('move')">
+          <FolderInput :size="16" aria-hidden="true" />
+          <span>移到…</span>
+        </button>
+        <button type="button" class="blog-btn is-ghost ui-btn ui-btn--danger" :disabled="!picked.size || !!transferring || bulkDeleting" @click="bulkDeleting = true">
+          <Trash2 :size="16" aria-hidden="true" />
+          <span>删掉</span>
+        </button>
+        <button type="button" class="blog-btn is-ghost ui-btn" @click="exitSelect">取消</button>
+      </div>
+
       <CopyMovePageDialog
         v-if="transferring"
         :mode="transferring.mode"
         :notebook="notebook"
-        :page="transferring.page"
-        :n="numbers[transferring.page.id] ?? 1"
+        :pages="transferring.pages"
+        :n="transferring.pages.length === 1 ? (numbers[transferring.pages[0].id] ?? 1) : undefined"
         @done="onTransferred"
         @close="transferring = null"
       />
+      <UiDialog v-if="bulkDeleting" :title="`删掉这 ${picked.size} 页`" @close="bulkDeleting = false">
+        <p class="ui-text">确定删掉选中的 {{ picked.size }} 页吗？这些页上写的东西也会一起没了，删掉以后找不回来，不能撤销。</p>
+        <template #footer>
+          <button type="button" class="blog-btn is-ghost ui-btn" data-autofocus @click="bulkDeleting = false">算了</button>
+          <button type="button" class="blog-btn ui-btn ui-btn--danger" @click="removePicked">
+            <Trash2 :size="16" aria-hidden="true" />
+            <span>删掉这 {{ picked.size }} 页</span>
+          </button>
+        </template>
+      </UiDialog>
 
       <InkHost v-if="writing" ref="editor" :notebook="notebook" :pages="list" :start-page-id="writing" @close="onEditorClose" @add-page="addPage($event)" />
     </template>
@@ -721,12 +870,18 @@ async function afterImport(pageId: string) {
   gap: 18px;
 }
 .nb-rail {
-  /* 手机和平板上：一行缩略图，左右滑 */
+  /* 手机和平板上：一行缩略图，左右滑；往下翻页时吸在顶栏底下，随时点着跳 */
+  position: sticky;
+  top: var(--blog-nav-h);
+  z-index: 10;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
   margin: 0 -6px;
   padding: 4px 6px 8px;
+  border-radius: 0 0 12px 12px;
+  background: color-mix(in srgb, var(--blog-card) 92%, transparent);
+  backdrop-filter: blur(10px);
 }
 .nb-rail__list {
   display: flex;
@@ -800,6 +955,42 @@ async function afterImport(pageId: string) {
   color: var(--blog-accent);
 }
 
+/* ---------- 选多页：底部的操作条 ---------- */
+.nb-view.is-selecting {
+  /* 最后一页和工具别被操作条挡住 */
+  padding-bottom: 104px;
+}
+.nb-bulk {
+  position: fixed;
+  left: 50%;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100vw - 16px);
+  padding: 6px 8px 6px 14px;
+  border: 1px solid var(--blog-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--blog-card) 96%, transparent);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--blog-shadow-hover);
+  transform: translateX(-50%);
+}
+.nb-bulk__count {
+  margin-right: 6px;
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--blog-text-2);
+  font-variant-numeric: tabular-nums;
+}
+.nb-bulk .ui-btn {
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
 /* 宽屏电脑：目录放在左边，跟着滚动 */
 @media (min-width: 1024px) {
   .nb-body.has-rail {
@@ -816,6 +1007,11 @@ async function afterImport(pageId: string) {
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior-y: contain;
+    /* 竖着放在旁边时不用浮起来的样子 */
+    z-index: auto;
+    background: none;
+    backdrop-filter: none;
+    border-radius: 0;
   }
   .nb-rail__list {
     flex-direction: column;
@@ -847,6 +1043,37 @@ async function afterImport(pageId: string) {
   }
   .nb-pages {
     gap: 22px;
+  }
+  /* 手机上操作条贴底铺开，图标收起来，一行放下 */
+  .nb-view.is-selecting {
+    padding-bottom: 128px;
+  }
+  .nb-bulk {
+    left: 8px;
+    right: 8px;
+    max-width: none;
+    padding: 6px 6px 6px 10px;
+    gap: 2px;
+    border-radius: 16px;
+    transform: none;
+  }
+  .nb-bulk__count {
+    margin-right: 2px;
+    font-size: 12.5px;
+  }
+  .nb-bulk .ui-btn {
+    padding: 0 10px;
+    font-size: 13px;
+  }
+  .nb-bulk .ui-btn svg {
+    display: none;
+  }
+}
+
+/* 目录吸在顶上时（手机、平板）：跳过去的那一页停在目录下面，不被盖住 */
+@media (max-width: 1023px) {
+  .nb-body.has-rail :deep(.nb-page) {
+    scroll-margin-top: calc(var(--blog-nav-h) + 140px);
   }
 }
 

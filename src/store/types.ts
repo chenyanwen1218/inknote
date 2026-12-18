@@ -81,6 +81,27 @@ export interface StoreApi {
   /** 移动一页到另一本（同一本里挪位置用 reorderPages）：从原来的顺序里拿掉、加到目标的最后；两本的 updated 都变 */
   movePage(pageId: string, toNotebookId: string): Promise<PageRecord>
 
+  /* 一次处理多页（笔记本里「选多页」用）：都是按传进来的顺序做，一个事务里写完，只通知界面一次 */
+  /**
+   * 复制多页到某本（可以是同一本）：按传进来的顺序复制，新页依次加在目标的最后。
+   * 和 copyPage 一样，图片、背景图引用同一份，不复制文件。目标笔记本的 updated 跟着变。
+   * 先整批检查再动手：有一页不在了、目标笔记本不在了，就整批不做（抛中文错误），不会只做一半。
+   * 返回新的页（顺序和传进来的一样）。传空数组时什么都不做，返回 []
+   */
+  copyPages(pageIds: string[], toNotebookId: string): Promise<PageRecord[]>
+  /**
+   * 移动多页到另一本（同一本里挪位置用 reorderPages）：按传进来的顺序加在目标的最后，
+   * 从原来那本的顺序里拿掉；两本的 updated 都变。
+   * 先整批检查再动手：有一页不在了、目标笔记本不在了、有页就在目标这本里，就整批不做（抛中文错误）。
+   * 返回的页顺序和传进来的一样。传空数组时什么都不做，返回 []
+   */
+  movePages(pageIds: string[], toNotebookId: string): Promise<PageRecord[]>
+  /**
+   * 删掉多页：从所在笔记本的顺序里拿掉，顺手清理一次没人用的图片和背景图（不是每页清一次），笔记本的 updated 跟着变。
+   * 已经不在的页跳过（删除不怕重复），其余照删。传空数组时什么都不做
+   */
+  deletePages(pageIds: string[]): Promise<void>
+
   /* 图片 */
   putImage(src: string, blob: Blob, meta: { width: number; height: number; ext: string }): Promise<void>
   getImage(src: string): Promise<Blob | null>
